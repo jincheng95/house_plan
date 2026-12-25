@@ -15,11 +15,11 @@ const DOMAINS = [
   "media_player",
   "cover",
   "fan",
-  "lock",
   "vacuum",
   "camera",
   "water_heater",
   "humidifier",
+  "lock",
   "switch",
   "binary_sensor",
   "sensor",
@@ -91,6 +91,7 @@ export default class DevicesView {
     const byDevice = new Map();
     for (const entity of Object.values(hass.entities || {})) {
       if (!entity.device_id || entity.hidden || entity.entity_category) continue;
+      if (Array.isArray(hass.states?.[entity.entity_id]?.attributes?.entity_id)) continue; // a group stands for other devices
       if (!byDevice.has(entity.device_id)) byDevice.set(entity.device_id, []);
       byDevice.get(entity.device_id).push(entity);
     }

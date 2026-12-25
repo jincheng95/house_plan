@@ -90,6 +90,10 @@ get_lighting_layout:
       required: true
       selector:
         area:
+    include_neighbours:
+      default: false
+      selector:
+        boolean:
 
 set_item:
   fields:

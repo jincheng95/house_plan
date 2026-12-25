@@ -63,7 +63,7 @@ Every service returns a response. The services that change the plan are for admi
 | `house_plan.get_items` | Items filtered by area, floor, kind, category or entity. |
 | `house_plan.locate` | Where an entity or device is: floor, room, zone, position, and its position inside the room as fractions. |
 | `house_plan.nearby` | Items near an entity or a point, sorted by distance. |
-| `house_plan.get_lighting_layout` | Every light in a room in one frame: position, aim, beam, strip route with LED spacing, the distance between each pair, and the room's furniture. Made for lighting designers. |
+| `house_plan.get_lighting_layout` | Every light in a room in one frame: position, aim, beam, the wall it is mounted on, and strip route with LED spacing. Each pair of lights has its distance, the gap between their shapes and whether a straight line joins them. Furniture comes along, with seats marked. `include_neighbours: true` adds the lights of the rooms a door or archway joins to this one. Made for lighting designers. |
 | `house_plan.set_item` | Create or change one item. With only an `entity_id`, the kind, room and size are worked out. |
 | `house_plan.remove_item` | Remove one item. |
 | `house_plan.set_room` | Create or change one room. |

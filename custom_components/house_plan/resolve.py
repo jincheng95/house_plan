@@ -15,7 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from . import catalogue, geometry
-from .const import CATEGORIES_FURNITURE, CATEGORY_LIGHTING
+from .const import CATEGORIES_FURNITURE, CATEGORY_LIGHTING, OPENING_WINDOW, SEAT_KINDS, VIA_STAIRS
 
 type Found = tuple[dict[str, Any], dict[str, Any]]
 
@@ -291,11 +291,22 @@ def nearby(data: dict[str, Any], floor: dict[str, Any], position: list[float], *
 # --- Lighting layout -------------------------------------------------------------
 
 
-def strip_view(item: dict[str, Any]) -> dict[str, Any]:
+def _unit(vector: list[float]) -> list[float]:
+    return [round(v, 4) + 0.0 for v in vector]
+
+
+def _along(strip: dict[str, Any], length: float, led: int) -> float:
+    """How far along its path a strip's LED sits. A reversed strip counts from the far end."""
+    along = min(led * length / strip["led_count"], length)
+    return length - along if strip["reversed"] else along
+
+
+def strip_view(item: dict[str, Any], room: dict[str, Any], ceiling: int) -> dict[str, Any]:
     """A strip's path, length, LED pitch and where each segment starts and ends.
 
     LED 0 sits at the first path point, or at the last when the strip is
     reversed. A strip with no drawn path runs straight along the item's width.
+    Each segment has its ends in house millimetres and as room fractions.
     """
     path = item["path"] or geometry.default_path(item)
     length = geometry.path_length(path)
@@ -303,22 +314,45 @@ def strip_view(item: dict[str, Any]) -> dict[str, Any]:
     view: dict[str, Any] = {"path": [geometry.whole(p) for p in path], "length": round(length), "led_count": None, "pitch": None, "reversed": False, "segments": []}
     if strip is None:
         return view
-    pitch = length / strip["led_count"]
-
-    def at(led: int) -> list[int]:
-        along = min(led * pitch, length)
-        return geometry.whole(geometry.point_along(path, length - along if strip["reversed"] else along))
-
-    view |= {"led_count": strip["led_count"], "pitch": round(pitch, 2), "reversed": strip["reversed"]}
-    view["segments"] = [{**segment, "from": at(segment["start"]), "to": at(segment["stop"])} for segment in strip["segments"]]
+    view |= {"led_count": strip["led_count"], "pitch": round(length / strip["led_count"], 2), "reversed": strip["reversed"]}
+    for segment in strip["segments"]:
+        start, stop = (geometry.whole(geometry.point_along(path, _along(strip, length, segment[key]))) for key in ("start", "stop"))
+        view["segments"].append({**segment, "from": start, "to": stop, "from_relative": relative(start, room, ceiling), "to_relative": relative(stop, room, ceiling)})
     return view
 
 
-def fixture_view(floor: dict[str, Any], room: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-    """One light as the lighting layout lists it."""
+def _wall_view(room: dict[str, Any], walls: list[dict[str, Any]], points: list[list[float]]) -> dict[str, Any] | None:
+    """The room wall a light is mounted on, or None when it stands clear of every wall."""
+    found = geometry.nearest_wall(room["polygon"], points)
+    if found is None:
+        return None
+    a, b = found["a"], found["b"]
+    pieces = [wall for wall in walls if all(geometry.distance_to_segment(end, a, b) <= geometry.EDGE_REACH for end in (wall["a"], wall["b"]))]
+    piece = min(pieces, key=lambda wall: geometry.distance_to_segment(found["at"], wall["a"], wall["b"]))
+    return {"a": a, "b": b, "distance": round(found["distance"]), "exterior": piece["exterior"], "side": _unit(found["side"])}
+
+
+def fixture_view(floor: dict[str, Any], room: dict[str, Any], item: dict[str, Any], walls: list[dict[str, Any]]) -> dict[str, Any]:
+    """One light as the lighting layout lists it.
+
+    `walls` are the room's walls. `wall` is the one the light is mounted on. A
+    spot counts as mounted when its centre is within 250 mm of a wall, a strip
+    when most of its path is. `faces` is where a strip's light falls: into the
+    room from its wall, else straight up for a tilt above 90 and straight down
+    otherwise.
+    """
     light = item["light"]
     zone = geometry.zone_at(room, item["position"])
-    view = {
+    ceiling = ceiling_height(floor, room)
+    strip = None
+    if item["strip"] is not None or item["path"] is not None or catalogue.KINDS[item["kind"]].get("linear"):
+        strip = strip_view(item, room, ceiling)
+    wall = _wall_view(room, walls, [item["position"]] if strip is None else geometry.sample_path(strip["path"]))
+    faces = None
+    if strip is not None:
+        up = light is not None and light["tilt"] > 90
+        faces = [*wall["side"], 0.0] if wall is not None else [0.0, 0.0, 1.0 if up else -1.0]
+    return {
         "id": item["id"],
         "entity_id": item["entity_id"],
         "device_id": item["device_id"],
@@ -328,36 +362,72 @@ def fixture_view(floor: dict[str, Any], room: dict[str, Any], item: dict[str, An
         "model": item["model"],
         "zone_id": None if zone is None else zone["id"],
         "position": item["position"],
-        "relative": relative(item["position"], room, ceiling_height(floor, room)),
+        "relative": relative(item["position"], room, ceiling),
         "rotation": item["rotation"],
         "size": item["size"],
         "light": light,
         "aim": None if light is None else [round(v, 4) for v in geometry.aim_vector(item["rotation"], light["tilt"])],
-        "strip": None,
+        "wall": wall,
+        "faces": faces,
+        "strip": strip,
     }
-    if item["strip"] is not None or item["path"] is not None or catalogue.KINDS[item["kind"]].get("linear"):
-        view["strip"] = strip_view(item)
-    return view
 
 
-def lighting_layout(data: dict[str, Any], area_id: str) -> dict[str, Any] | None:
-    """Every light in the area's room in one frame, with the room it lights. None for an unknown area.
+type Shapes = tuple[list[list[float]], list[tuple[int, list[list[float]]]]]
 
-    Positions are house millimetres. `relative` gives each one as fractions of
-    the room's bounding box and ceiling. `pairs` holds the distance between
-    every two fixtures. `furniture` lists the room's furniture, fixtures and
-    structure, so a designer knows where the seats, beds and desks are.
+
+def _shapes(fixture: dict[str, Any]) -> Shapes:
+    """A fixture's whole shape, and the shape of each strip segment by segment id.
+
+    A spot is one point. A strip is its path, and a segment is the part of the
+    path its LEDs cover.
     """
-    found = find_room(data, area_id=area_id)
-    if found is None:
-        return None
-    floor, room = found
-    view = room_view(data, floor, room)
-    ceiling = view["height"]
-    fixtures = [fixture_view(floor, room, item) for item in view["items"] if item["category"] == CATEGORY_LIGHTING]
+    strip = fixture["strip"]
+    if strip is None:
+        return [fixture["position"]], []
+    path = strip["path"]
+    length = geometry.path_length(path)
+    parts = []
+    for segment in strip["segments"]:
+        low, high = sorted(_along(strip, length, segment[key]) for key in ("start", "stop"))
+        parts.append((segment["id"], geometry.sub_path(path, low, high)))
+    return path, parts
+
+
+def _pair(one: dict[str, Any], other: dict[str, Any], shapes: dict[str, Shapes], runs: list[Any], doors: list[dict[str, Any]]) -> dict[str, Any]:
+    """How two fixtures sit to each other.
+
+    `distance` runs centre to centre and `gap` between the nearest points of
+    the two shapes. The sight line joins those nearest points. `segments`
+    gives the gap for every pairing of strip segments, with None standing for
+    a whole fixture that has no segments.
+    """
+    whole_a, parts_a = shapes[one["id"]]
+    whole_b, parts_b = shapes[other["id"]]
+    gap, near_a, near_b = geometry.shape_gap(whole_a, whole_b)
+    clear, opening_id = geometry.sight(near_a, near_b, runs, doors)
+    segments = []
+    if parts_a or parts_b:
+        segments = [
+            {"a_segment": id_a, "b_segment": id_b, "gap": round(geometry.shape_gap(shape_a, shape_b)[0])}
+            for id_a, shape_a in parts_a or [(None, whole_a)]
+            for id_b, shape_b in parts_b or [(None, whole_b)]
+        ]
     return {
-        "area_id": area_id,
-        "floor": {key: floor[key] for key in ("id", "name", "level", "elevation")},
+        "a": one["id"],
+        "b": other["id"],
+        "distance": round(geometry.distance(one["position"], other["position"])),
+        "gap": round(gap),
+        "line_of_sight": clear,
+        "via_opening": opening_id,
+        "segments": segments,
+    }
+
+
+def _room_lights(floor: dict[str, Any], room: dict[str, Any], view: dict[str, Any]) -> dict[str, Any]:
+    """A room's block of the lighting layout and its fixtures. `view` is the room's `room_view`."""
+    ceiling = view["height"]
+    return {
         "room": {
             **{key: view[key] for key in ("id", "name", "polygon", "bbox", "width", "depth", "height", "area", "centroid", "zones", "neighbours")},
             "openings": [
@@ -368,18 +438,68 @@ def lighting_layout(data: dict[str, Any], area_id: str) -> dict[str, Any] | None
                 for opening in view["openings"]
             ],
         },
-        "fixtures": fixtures,
+        "fixtures": [fixture_view(floor, room, item, view["walls"]) for item in view["items"] if item["category"] == CATEGORY_LIGHTING],
+    }
+
+
+def lighting_layout(data: dict[str, Any], area_id: str, *, include_neighbours: bool = False) -> dict[str, Any] | None:
+    """Every light in the area's room in one frame, with the room it lights. None for an unknown area.
+
+    Positions are house millimetres. `relative` gives each one as fractions of
+    the room's bounding box and ceiling. `pairs` tells how every two fixtures
+    sit to each other: centre distance, gap between their shapes, and whether
+    a straight line joins them without crossing a wall. A line may pass a
+    door or an archway, never a window, and furniture is ignored. `furniture`
+    lists the room's furniture, fixtures and structure, with `seat` on the
+    kinds people sit or lie on and `facing` as the unit vector of the front.
+
+    With `include_neighbours`, `neighbours` holds the room and fixtures of
+    every room a door or archway joins to this one, and `cross_pairs` pairs
+    this room's fixtures with theirs.
+    """
+    found = find_room(data, area_id=area_id)
+    if found is None:
+        return None
+    floor, room = found
+    links = geometry.neighbours(data)
+    parts = floor_parts(floor)
+    view = room_view(data, floor, room, links=links, parts=parts)
+    ceiling = view["height"]
+    here = _room_lights(floor, room, view)
+    fixtures = here["fixtures"]
+    shapes = {fixture["id"]: _shapes(fixture) for fixture in fixtures}
+    runs = geometry.wall_runs(parts["walls"])
+    doors = [opening for opening in floor["openings"] if opening["kind"] != OPENING_WINDOW]
+    layout = {
+        "area_id": area_id,
+        "floor": {key: floor[key] for key in ("id", "name", "level", "elevation")},
+        **here,
         "furniture": [
-            {**{key: item[key] for key in ("id", "kind", "name", "category", "position", "rotation", "size")}, "relative": relative(item["position"], room, ceiling)}
+            {
+                **{key: item[key] for key in ("id", "kind", "name", "category", "position", "rotation", "size")},
+                "relative": relative(item["position"], room, ceiling),
+                "seat": item["kind"] in SEAT_KINDS,
+                "facing": _unit(geometry.front_vector(item["rotation"])),
+            }
             for item in view["items"]
             if item["category"] in CATEGORIES_FURNITURE
         ],
-        "pairs": [
-            {"a": one["id"], "b": other["id"], "distance": round(geometry.distance(one["position"], other["position"]))}
-            for n, one in enumerate(fixtures)
-            for other in fixtures[n + 1 :]
-        ],
+        "pairs": [_pair(one, other, shapes, runs, doors) for n, one in enumerate(fixtures) for other in fixtures[n + 1 :]],
     }
+    if not include_neighbours:
+        return layout
+    joined: dict[str, list[str]] = {}
+    for link in view["neighbours"]:
+        if link["via"] != VIA_STAIRS:
+            joined.setdefault(link["room_id"], []).append(link["id"])
+    rooms = {each["id"]: each for each in floor["rooms"]}
+    layout |= {"neighbours": [], "cross_pairs": []}
+    for room_id, opening_ids in joined.items():
+        there = _room_lights(floor, rooms[room_id], room_view(data, floor, rooms[room_id], links=links, parts=parts))
+        shapes |= {fixture["id"]: _shapes(fixture) for fixture in there["fixtures"]}
+        layout["neighbours"].append({"area_id": rooms[room_id]["area_id"], "opening_ids": opening_ids, **there})
+        layout["cross_pairs"] += [{**_pair(one, other, shapes, runs, doors), "room_id": room_id} for one in fixtures for other in there["fixtures"]]
+    return layout
 
 
 # --- Home Assistant registries ---------------------------------------------------

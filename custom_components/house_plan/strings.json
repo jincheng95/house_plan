@@ -135,11 +135,15 @@
     },
     "get_lighting_layout": {
       "name": "Get lighting layout",
-      "description": "Returns every light in an area's room in one frame: position, aim, light pattern and strip path, with the room's size and openings, the distance between every two fixtures, and where the room's furniture stands.",
+      "description": "Returns every light in an area's room in one frame: position, aim, light pattern, strip path and the wall it is mounted on, with the room's size and openings, the distance, gap and line of sight between every two fixtures, and where the room's furniture and seats stand.",
       "fields": {
         "area_id": {
           "name": "Area",
           "description": "The Home Assistant area the room is linked to."
+        },
+        "include_neighbours": {
+          "name": "Include neighbours",
+          "description": "Add the lights of the rooms a door or archway joins to this one, and pair them with this room's lights."
         }
       }
     },

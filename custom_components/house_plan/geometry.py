@@ -7,7 +7,7 @@ half a millimetre of a polygon's edge counts as inside.
 
 from __future__ import annotations
 
-from math import cos, gcd, hypot, radians, sin
+from math import ceil, cos, gcd, hypot, radians, sin
 from typing import Any
 
 type Point = list[int] | tuple[int, int]
@@ -28,6 +28,15 @@ PARALLEL_SINE = 0.05
 # Rooms overlap when they share more floor than this, in mm².
 
 OVERLAP_SLIVER = 50_000
+
+# A light this close to a wall counts as mounted on it.
+
+WALL_REACH = 250
+
+# A path is sampled at this spacing, with at most this many steps.
+
+SAMPLE_STEP = 100
+SAMPLE_LIMIT = 64
 
 
 # --- Points and segments ---------------------------------------------------------
@@ -76,16 +85,90 @@ def segments_touch(a: Point, b: Point, c: Point, d: Point) -> bool:
     )
 
 
+def segment_crossing(a: Point, b: Point, c: Point, d: Point) -> list[float] | None:
+    """The plan-view point where segments a-b and c-d pass through each other, or None.
+
+    An end that lies within half a millimetre of the other segment's line only
+    touches it, so touching ends, segments on one line and parallel segments
+    all give None.
+    """
+    length_ab, length_cd = hypot(b[0] - a[0], b[1] - a[1]), hypot(d[0] - c[0], d[1] - c[1])
+    if length_ab == 0 or length_cd == 0:
+        return None
+    d1, d2 = _cross(c, d, a) / length_cd, _cross(c, d, b) / length_cd
+    d3, d4 = _cross(a, b, c) / length_ab, _cross(a, b, d) / length_ab
+    if min(abs(d1), abs(d2), abs(d3), abs(d4)) <= EDGE_REACH or (d1 > 0) == (d2 > 0) or (d3 > 0) == (d4 > 0):
+        return None
+    t = d1 / (d1 - d2)
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
+
+
+def _dot(a: list[float], b: list[float]) -> float:
+    return sum(p * q for p, q in zip(a, b, strict=True))
+
+
+def _clamp(value: float) -> float:
+    return max(0.0, min(1.0, value))
+
+
+def segment_gap(a: list[float], b: list[float], c: list[float], d: list[float]) -> tuple[float, list[float], list[float]]:
+    """The shortest distance between segments a-b and c-d, with the closest point on each.
+
+    The points share one dimension, 2D or 3D. A segment whose ends are equal
+    is a point. Parallel segments give the closest pair nearest to `a`.
+    """
+    along, other = [q - p for p, q in zip(a, b, strict=True)], [q - p for p, q in zip(c, d, strict=True)]
+    apart = [p - q for p, q in zip(a, c, strict=True)]
+    aa, bb, ab = _dot(along, along), _dot(other, other), _dot(along, other)
+    a_apart, b_apart = _dot(along, apart), _dot(other, apart)
+    if aa == 0:
+        s, t = 0.0, _clamp(b_apart / bb) if bb else 0.0
+    elif bb == 0:
+        s, t = _clamp(-a_apart / aa), 0.0
+    else:
+        spread = aa * bb - ab * ab
+        s = _clamp((ab * b_apart - a_apart * bb) / spread) if spread > 1e-9 * aa * bb else 0.0
+        t = (ab * s + b_apart) / bb
+        if t < 0 or t > 1:
+            t = _clamp(t)
+            s = _clamp((ab * t - a_apart) / aa)
+    one = [p + s * v for p, v in zip(a, along, strict=True)]
+    two = [p + t * v for p, v in zip(c, other, strict=True)]
+    return distance(one, two), one, two
+
+
+def _pieces(shape: list[list[float]]) -> list[tuple[list[float], list[float]]]:
+    return list(zip(shape, shape[1:], strict=False)) or [(shape[0], shape[0])]
+
+
+def shape_gap(one: list[list[float]], other: list[list[float]]) -> tuple[float, list[float], list[float]]:
+    """The shortest distance between two shapes, with the closest point on each.
+
+    A shape is a list of points: one point for a spot, several for a path.
+    """
+    return min((segment_gap(a, b, c, d) for a, b in _pieces(one) for c, d in _pieces(other)), key=lambda found: found[0])
+
+
+def distance_to_path(pt: list[float], path: list[list[float]]) -> float:
+    """The shortest distance from a point to a path of points."""
+    return shape_gap([pt], path)[0]
+
+
 # --- Polygons --------------------------------------------------------------------
 
 
-def polygon_area(polygon: Polygon) -> float:
-    """The area in mm², positive for either winding."""
+def _twice_signed_area(polygon: Polygon) -> float:
+    """Twice the area, positive when the corners turn from +x toward +y."""
     total = 0
     for i, (x1, y1) in enumerate(polygon):
         x2, y2 = polygon[(i + 1) % len(polygon)]
         total += x1 * y2 - x2 * y1
-    return abs(total) / 2
+    return total
+
+
+def polygon_area(polygon: Polygon) -> float:
+    """The area in mm², positive for either winding."""
+    return abs(_twice_signed_area(polygon)) / 2
 
 
 def centroid(polygon: Polygon) -> list[int]:
@@ -233,6 +316,22 @@ def zone_at(room: dict[str, Any], pt: Point) -> dict[str, Any] | None:
     return next((zone for zone in room["zones"] if point_in_polygon(pt, zone["polygon"])), None)
 
 
+def _line_key(a: Point, b: Point) -> tuple[int, int, int] | None:
+    """The key of the line through two whole-millimetre points, or None when they are equal.
+
+    The key is the line's shortest whole direction, pointing right or up, plus
+    its offset from the origin. Every segment on that line gets the same key.
+    """
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    if dx == 0 and dy == 0:
+        return None
+    scale = gcd(dx, dy)
+    dx, dy = dx // scale, dy // scale
+    if dx < 0 or (dx == 0 and dy < 0):
+        dx, dy = -dx, -dy
+    return dx, dy, dx * a[1] - dy * a[0]
+
+
 def derive_walls(floor: dict[str, Any]) -> list[dict[str, Any]]:
     """The walls of a floor as `{a, b, rooms, exterior}`.
 
@@ -244,18 +343,10 @@ def derive_walls(floor: dict[str, Any]) -> list[dict[str, Any]]:
     corners: dict[tuple[int, int, int, int], list[int]] = {}
     for room in floor["rooms"]:
         for a, b in _edges(room["polygon"]):
-            dx, dy = b[0] - a[0], b[1] - a[1]
-            if dx == 0 and dy == 0:
+            line = _line_key(a, b)
+            if line is None:
                 continue
-            scale = gcd(dx, dy)
-            dx, dy = dx // scale, dy // scale
-            if dx < 0 or (dx == 0 and dy < 0):
-                dx, dy = -dx, -dy
-
-            # A line's key is its shortest whole direction, pointing right or up, plus its offset
-            # from the origin. Every edge on that line gets the same key.
-
-            line = (dx, dy, dx * a[1] - dy * a[0])
+            dx, dy, _ = line
             start, end = dx * a[0] + dy * a[1], dx * b[0] + dy * b[1]
             corners[(*line, start)] = [a[0], a[1]]
             corners[(*line, end)] = [b[0], b[1]]
@@ -270,6 +361,87 @@ def derive_walls(floor: dict[str, Any]) -> list[dict[str, Any]]:
                 walls.append({"a": corners[(*line, low)], "b": corners[(*line, high)], "rooms": rooms, "exterior": len(rooms) < 2})
     walls.sort(key=lambda wall: (wall["a"], wall["b"]))
     return walls
+
+
+def wall_runs(walls: list[dict[str, Any]]) -> list[tuple[Point, Point]]:
+    """The walls joined into unbroken straight runs, each as its two ends.
+
+    Walls on one line that touch or overlap become one run, so a sight line
+    cannot slip through the point where two wall pieces meet.
+    """
+    lines: dict[tuple[int, int, int], list[tuple[int, int, Point, Point]]] = {}
+    for wall in walls:
+        line = _line_key(wall["a"], wall["b"])
+        if line is None:
+            continue
+        low, high = sorted((wall["a"], wall["b"]), key=lambda end: line[0] * end[0] + line[1] * end[1])
+        lines.setdefault(line, []).append((line[0] * low[0] + line[1] * low[1], line[0] * high[0] + line[1] * high[1], low, high))
+    runs = []
+    for pieces in lines.values():
+        pieces.sort(key=lambda piece: piece[:2])
+        _, reach, start, end = pieces[0]
+        for low, high, a, b in pieces[1:]:
+            if low > reach:
+                runs.append((start, end))
+                start, end, reach = a, b, high
+            elif high > reach:
+                end, reach = b, high
+        runs.append((start, end))
+    return runs
+
+
+def _in_span(pt: list[float], a: Point, b: Point, reach: float) -> bool:
+    """True when a point sits beside the segment a-b, between its ends and within `reach` of its line."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length2 = dx * dx + dy * dy
+    if length2 == 0:
+        return False
+    t = ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / length2
+    return 0 <= t <= 1 and abs(_cross(a, b, pt)) <= reach * length2**0.5
+
+
+def sight(p: list[float], q: list[float], runs: list[tuple[Point, Point]], openings: list[dict[str, Any]]) -> tuple[bool, str | None]:
+    """Whether the straight line p-q is clear in plan view, and the id of the opening it passes through.
+
+    `runs` come from `wall_runs`. `openings` are the ones a line may pass
+    through, so the caller leaves windows out. A run blocks the line where the
+    two cross, unless the crossing lies in an opening's span. A line that only
+    touches a run's end is clear. The opening is the first one along a clear
+    line, and None for a blocked line. Heights are ignored.
+    """
+    used = []
+    for a, b in runs:
+        hit = segment_crossing(p, q, a, b)
+        if hit is None:
+            continue
+        through = next((opening for opening in openings if _in_span(hit, opening["a"], opening["b"], OPENING_REACH)), None)
+        if through is None:
+            return False, None
+        used.append((distance(p[:2], hit), through["id"]))
+    return True, min(used, default=(0, None))[1]
+
+
+def nearest_wall(polygon: Polygon, points: list[list[float]], reach: float = WALL_REACH) -> dict[str, Any] | None:
+    """The polygon edge that more than half of the points lie within `reach` of, or None.
+
+    The edge with the most near points wins, then the closest. The result is
+    `{a, b, distance, side, at}`. `distance` is the mean over the near points,
+    `side` is the unit normal that points from the edge into the polygon, and
+    `at` is the middle near point.
+    """
+    turn = 1 if _twice_signed_area(polygon) > 0 else -1
+    best = None
+    for a, b in _edges(polygon):
+        near = [(distance_to_segment(pt, a, b), pt) for pt in points]
+        near = [found for found in near if found[0] <= reach]
+        length = hypot(b[0] - a[0], b[1] - a[1])
+        if length == 0 or 2 * len(near) <= len(points):
+            continue
+        rank = (-len(near), sum(gap for gap, _ in near) / len(near))
+        if best is None or rank < best[0]:
+            side = [-(b[1] - a[1]) / length * turn + 0.0, (b[0] - a[0]) / length * turn + 0.0]
+            best = (rank, {"a": a, "b": b, "distance": rank[1], "side": side, "at": near[len(near) // 2][1]})
+    return None if best is None else best[1]
 
 
 def opening_rooms(floor: dict[str, Any], opening: dict[str, Any]) -> list[str]:
@@ -375,3 +547,21 @@ def point_along(path: list[list[float]], along: float) -> list[float]:
             return [a[i] + (b[i] - a[i]) * along / step for i in range(3)]
         along -= step
     return [float(v) for v in path[-1]]
+
+
+def sub_path(path: list[list[float]], start: float, end: float) -> list[list[float]]:
+    """The part of a path between two distances along it, with every corner in between."""
+    points = [point_along(path, start)]
+    along = 0.0
+    for a, b in zip(path, path[1:], strict=False):
+        along += distance(a, b)
+        if start < along < end:
+            points.append([float(v) for v in b])
+    return [*points, point_along(path, end)]
+
+
+def sample_path(path: list[list[float]], step: float = SAMPLE_STEP) -> list[list[float]]:
+    """Evenly spaced points along a path, both ends included, about `step` apart."""
+    length = path_length(path)
+    count = max(1, min(SAMPLE_LIMIT, ceil(length / step)))
+    return [point_along(path, length * n / count) for n in range(count + 1)]

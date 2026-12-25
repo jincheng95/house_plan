@@ -23,6 +23,12 @@ DEFAULT_WALL_THICKNESS: Final = 115
 DEFAULT_CEILING_HEIGHT: Final = 2440
 
 OPENING_KINDS: Final = ("door", "window", "archway")
+OPENING_WINDOW: Final = "window"
+VIA_STAIRS: Final = "stairs"
+
+# Furniture people sit or lie on. A lighting layout marks these as seats.
+
+SEAT_KINDS: Final = ("furniture.sofa", "furniture.sectional", "furniture.armchair", "furniture.chair", "furniture.bed")
 LIGHT_PATTERNS: Final = ("omni", "spot", "flood", "strip", "glow")
 CATEGORY_LIGHTING: Final = "lighting"
 

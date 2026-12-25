@@ -38,10 +38,13 @@ def items_in_area(hass: HomeAssistant, area_id: str) -> list[dict[str, Any]]:
 
 
 @callback
-def lighting_layout(hass: HomeAssistant, area_id: str) -> dict[str, Any] | None:
-    """Every light in an area's room in one frame, as `get_lighting_layout` returns it. None for an unknown area."""
+def lighting_layout(hass: HomeAssistant, area_id: str, *, include_neighbours: bool = False) -> dict[str, Any] | None:
+    """Every light in an area's room in one frame, as `get_lighting_layout` returns it. None for an unknown area.
+
+    `include_neighbours` adds the lights of the rooms a door or archway joins to this one.
+    """
     store = async_loaded_store(hass)
-    return None if store is None else deepcopy(resolve.lighting_layout(store.data, area_id))
+    return None if store is None else deepcopy(resolve.lighting_layout(store.data, area_id, include_neighbours=include_neighbours))
 
 
 @callback

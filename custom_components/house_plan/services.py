@@ -73,7 +73,7 @@ NEARBY_SCHEMA = probatio.Schema(
         probatio.Optional("category"): str,
     }
 )
-LIGHTING_LAYOUT_SCHEMA = probatio.Schema({probatio.Required("area_id"): str})
+LIGHTING_LAYOUT_SCHEMA = probatio.Schema({probatio.Required("area_id"): str, probatio.Optional("include_neighbours", default=False): cv.boolean})
 SET_ITEM_SCHEMA = probatio.Schema(
     {
         probatio.Optional("id"): str,
@@ -425,7 +425,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         return {"floor_id": floor["id"], "position": geometry.whole(position), "items": items}
 
     async def get_lighting_layout(call: ServiceCall) -> ServiceResponse:
-        layout = resolve.lighting_layout(loaded_store(hass).data, call.data["area_id"])
+        layout = resolve.lighting_layout(loaded_store(hass).data, call.data["area_id"], include_neighbours=call.data["include_neighbours"])
         if layout is None:
             raise _not_found("room", call.data["area_id"])
         return layout
