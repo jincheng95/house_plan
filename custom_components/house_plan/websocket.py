@@ -13,6 +13,7 @@ from homeassistant.helpers import config_validation as cv
 from . import catalogue, resolve
 from .const import DOMAIN
 from .model import PlanError, validate
+from .panel import DATA_DRAWINGS_URL
 from .store import PlanChanged, PlanStore, async_get_hub, async_loaded_store
 
 ERR_NOT_LOADED = "not_loaded"
@@ -100,8 +101,8 @@ async def ws_plan_validate(hass: HomeAssistant, connection: websocket_api.Active
 @websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/catalogue/get"})
 @callback
 def ws_catalogue_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The item catalogue. It is fixed for a version, so it answers even with no plan loaded."""
-    connection.send_result(msg["id"], catalogue.CATALOGUE)
+    """The item catalogue, with the address of the house's own drawings. It answers even with no plan loaded."""
+    connection.send_result(msg["id"], {**catalogue.CATALOGUE, "drawings": hass.data.get(DATA_DRAWINGS_URL)})
 
 
 @websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/suggest", probatio.Required("entity_ids"): [cv.entity_id]})

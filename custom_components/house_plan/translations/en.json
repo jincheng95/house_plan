@@ -211,6 +211,10 @@
           "name": "Links floor",
           "description": "For stairs, the id of the floor they reach."
         },
+        "shape": {
+          "name": "Shape",
+          "description": "The outline of a kind that has several, such as rect, round, oval or arch for a mirror. Empty means the kind's usual one."
+        },
         "model": {
           "name": "Model",
           "description": "The product model."

@@ -157,6 +157,10 @@ set_item:
       example: f_1a2b3c4d
       selector:
         text:
+    shape:
+      example: round
+      selector:
+        text:
     model:
       selector:
         text:

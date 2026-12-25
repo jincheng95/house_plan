@@ -13,7 +13,19 @@ const ADD_HIT = 14;
 const ADD_INSET = 22;
 const LABEL_GAP = 16;
 const LABEL_SIDE = 24;
-const ROTATE_STEM = 30;
+const ROTATE_STEM = 26;
+const KNOB = 12;
+const LIFT_STEM = 46;
+const WINDOW_STEM = 22;
+const BODY_HIT = 14;
+
+// An item shorter than this on screen has no corner grips, because they would
+// cover it and leave nothing to drag it by.
+
+const GRIPS_FROM = 64;
+const EDGE_HIT = 14;
+const LABEL_PX = 12;
+const ARROW = 6;
 const FOCUS_PAD = 8;
 
 let clipSerial = 0;
@@ -30,6 +42,36 @@ export function handle(kind, at, px, data = {}, shape = "circle") {
       ? s("rect", { class: "ov-handle", x: at[0] - half, y: at[1] - half, width: 2 * half, height: 2 * half })
       : s("circle", { class: `ov-handle ${shape === "ring" ? "ring" : ""}`, cx: at[0], cy: at[1], r: HANDLE * px });
   return s("g", { class: `ov-grip ov-${kind}`, "data-handle": kind, ...attrs }, mark, s("circle", { class: "ov-hit", cx: at[0], cy: at[1], r: HIT * px }));
+}
+
+// The whole length of a wall takes the pointer: drag to move it, double-click to add a corner.
+
+function edgeGrip(a, b, index) {
+  const grip = line(a, b, "ov-hit-line");
+  grip.setAttribute("stroke-width", EDGE_HIT);
+  return s("g", { class: "ov-grip ov-edge", "data-handle": "edge", "data-index": index }, s("title", null, "Drag to move this wall. Double-click to add a corner."), grip);
+}
+
+// The rotation knob: a disc with a curved arrow, on a stem from a corner of
+// the item so that it stays clear of the gap lines.
+
+function rotateHandle(corner, px, way = [Math.SQRT1_2, -Math.SQRT1_2]) {
+  const at = geo.add(corner, geo.scale(way, ROTATE_STEM * px));
+  const r = KNOB * 0.55 * px;
+  const [from, to] = [[at[0] - r * 0.87, at[1] + r * 0.5], [at[0] + r * 0.87, at[1] + r * 0.5]];
+  const tip = 4.5 * px;
+  return [
+    line(corner, at, "ov-stem"),
+    s(
+      "g",
+      { class: "ov-grip ov-rotate", "data-handle": "rotate" },
+      s("title", null, "Drag to turn. Hold Shift for steps of 15°."),
+      s("circle", { class: "ov-knob", cx: at[0], cy: at[1], r: KNOB * px }),
+      s("path", { class: "ov-knob-arrow", d: `M${from[0]} ${from[1]} A${r} ${r} 0 1 1 ${to[0]} ${to[1]}` }),
+      s("path", { class: "ov-knob-arrow", d: `M${to[0] + tip * 0.75} ${to[1] - tip * 0.75} L${to[0]} ${to[1]} L${to[0] - tip} ${to[1] - tip * 0.35}` }),
+      s("circle", { class: "ov-hit", cx: at[0], cy: at[1], r: HIT * px }),
+    ),
+  ];
 }
 
 // The "+" handle that adds a corner to an edge.
@@ -100,6 +142,7 @@ function roomMarks(room, px, units, active) {
     const b = room.polygon[(index + 1) % room.polygon.length];
     const mid = geo.midpoint(a, b);
     out.push(dimension(a, b, px, units, geo.add(mid, geo.sub(mid, middle))));
+    out.push(edgeGrip(a, b, index));
     if (geo.distance(a, b) <= 4 * HIT * px) return;
     let inward = geo.normal(a, b);
     if (!geo.pointInPolygon(geo.add(mid, geo.scale(inward, 20)), room.polygon)) inward = geo.scale(inward, -1);
@@ -136,11 +179,199 @@ function itemMarks(item, px) {
   const group = s("g", { transform: `translate(${x} ${y}) rotate(${item.rotation || 0})` });
   group.append(s("rect", { class: "ov-outline", x: -w / 2, y: -d / 2, width: w, height: d }));
   if (item.locked) return [group];
-  const stem = -d / 2 - ROTATE_STEM * px;
-  group.append(line([0, -d / 2], [0, stem], "ov-stem"));
-  [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => group.append(handle("resize", [(sx * w) / 2, (sy * d) / 2], px, { sx, sy }, "square")));
-  group.append(handle("rotate", [0, stem], px, {}, "ring"));
+  if (Math.max(w, d) >= GRIPS_FROM * px) [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => group.append(handle("resize", [(sx * w) / 2, (sy * d) / 2], px, { sx, sy }, "square")));
+  group.append(...rotateHandle([w / 2, -d / 2], px));
   return [group];
+}
+
+// --- Handles in the 3D view ---
+
+// A knob on a stem that sets a height. Its arrows point up and down.
+
+function liftHandle(kind, foot, px, title, stem = LIFT_STEM) {
+  const at = [foot[0], foot[1] - stem * px];
+  const [r, wing] = [KNOB * 0.55 * px, 3.5 * px];
+  const head = (way) => `M${at[0] - wing} ${at[1] + way * (r - wing)} L${at[0]} ${at[1] + way * r} L${at[0] + wing} ${at[1] + way * (r - wing)}`;
+  return [
+    line(foot, at, "ov-stem"),
+    s(
+      "g",
+      { class: "ov-grip ov-lift", "data-handle": kind },
+      s("title", null, title),
+      s("circle", { class: "ov-knob", cx: at[0], cy: at[1], r: KNOB * px }),
+      s("path", { class: "ov-knob-arrow", d: `M${at[0]} ${at[1] - r} L${at[0]} ${at[1] + r} ${head(-1)} ${head(1)}` }),
+      s("circle", { class: "ov-hit", cx: at[0], cy: at[1], r: HIT * px }),
+    ),
+  ];
+}
+
+const solidPoints = (list, place) => points(list.map((p) => place(...p)));
+
+// The corner of an item that is leftmost in the drawing. The height labels
+// sit on the right, so the rotation knob goes there.
+
+export function knobCorner(item, place) {
+  const across = geo.itemCorners(item).map((p) => place(...p, item.position[2])[0]);
+  return across.indexOf(Math.min(...across));
+}
+
+// The base outline of a selected item, its height knob over it and its
+// rotation knob beside corner number `turnAt`. `place` turns a point of the
+// floor into a point of the drawing.
+
+export function spaceHandles(item, place, px, turnAt = knobCorner(item, place)) {
+  const [x, y, z] = item.position;
+  const base = geo.itemCorners(item).map((p) => [...p, z]);
+  const out = [s("polygon", { class: "ov-outline", points: solidPoints(base, place) })];
+  if (item.locked) return out;
+  const [middle, corner] = [place(x, y, z), place(...base[turnAt])];
+
+  // A small item gets a finger-sized area to drag it by.
+
+  if (Math.max(...item.size) < 2 * BODY_HIT * px) {
+    const [cx, cy] = place(x, y, z + item.size[2] / 2);
+    out.push(s("circle", { class: "ov-hit ov-body", "data-type": "item", "data-id": item.id, cx, cy, r: BODY_HIT * px }));
+  }
+  const away = geo.sub(corner, middle);
+  const len = Math.hypot(...away) || 1;
+  out.push(...rotateHandle(corner, px, geo.scale(away, 1 / len)));
+  out.push(...liftHandle("lift", place(x, y, z + item.size[2]), px, "Drag to change the height. Hold Alt for no snapping."));
+  return out;
+}
+
+// The outline of a selected window with a knob on its upper and lower edge.
+
+export function windowHandles(opening, place, px, units) {
+  const { a, b, sill, height } = opening;
+  const mid = geo.midpoint(a, b);
+  const [low, high] = [place(...mid, sill), place(...mid, sill + height)];
+  const beside = (foot, dy, text) => pill([foot[0] + (KNOB + 8) * px, foot[1] + dy * px], text, px, { cls: "height", anchor: "start" });
+  return [
+    s("polygon", { class: "ov-outline", points: solidPoints([[...a, sill], [...b, sill], [...b, sill + height], [...a, sill + height]], place) }),
+    line(place(...mid, 0), low, "ov-height"),
+    ...liftHandle("sill", low, px, "Drag to move the lower edge", -WINDOW_STEM),
+    ...liftHandle("head", high, px, "Drag to move the upper edge", WINDOW_STEM),
+    beside(low, WINDOW_STEM, `↥ ${formatLength(sill, units)} sill`),
+    beside(high, -WINDOW_STEM, `↕ ${formatLength(height, units)} high`),
+  ];
+}
+
+// Marks the wall face or the top that a new item lands on.
+
+export function planeMark(outline, place) {
+  return outline && s("polygon", { class: "ov-plane", points: solidPoints(outline, place) });
+}
+
+// --- Measurements ---
+
+// A length on a pill. With a `side` it is a control: a click opens a field
+// for that gap. `anchor` is the part of the pill that sits on `at`.
+
+export function pill(at, text, px, { side = null, cls = "", anchor = "middle" } = {}) {
+  const w = (text.length * LABEL_PX * 0.58 + 12) * px;
+  const h = (LABEL_PX + 7) * px;
+  const x = anchor === "start" ? at[0] : at[0] - w / 2;
+  const attrs = side ? { "data-handle": "gap", "data-side": side } : {};
+  return s(
+    "g",
+    { class: `ov-pill ${cls} ${side ? "live" : ""}`.trim(), ...attrs },
+    side ? s("title", null, "Click to type this distance") : null,
+    s("rect", { x, y: at[1] - h / 2, width: w, height: h, rx: h / 2 }),
+    s("text", { x: x + w / 2, y: at[1], "font-size": LABEL_PX * px, "text-anchor": "middle", "dominant-baseline": "central" }, text),
+  );
+}
+
+// Moves labels up or down until none covers another label or a knob. Takes
+// nested lists of marks and returns them flat, labels last so that no line
+// crosses their text.
+
+export function spreadPills(marks, px) {
+  const nodes = marks.flat(Infinity).filter(Boolean);
+  const num = (node, name) => Number(node.getAttribute(name));
+  const has = (node, name) => (node.getAttribute("class") || "").split(" ").includes(name);
+  const knobs = nodes.flatMap((node) => [...node.children]).filter((child) => has(child, "ov-knob"));
+  const taken = knobs.map((k) => ({ x: num(k, "cx") - num(k, "r"), y: num(k, "cy") - num(k, "r"), w: 2 * num(k, "r"), h: 2 * num(k, "r") }));
+  for (const node of nodes) {
+    if (!has(node, "ov-pill")) continue;
+    const rect = [...node.children].find((child) => child.tagName === "rect");
+    const box = { x: num(rect, "x"), y: num(rect, "y"), w: num(rect, "width"), h: num(rect, "height") };
+    const free = (dy) => taken.every((t) => box.x + box.w <= t.x || t.x + t.w <= box.x || box.y + dy + box.h <= t.y || t.y + t.h <= box.y + dy);
+    const step = 5 * px;
+    const dy = Array.from({ length: 41 }, (_, i) => (i % 2 ? 1 : -1) * Math.ceil(i / 2) * step).find(free) || 0;
+    if (dy) node.setAttribute("transform", `translate(0 ${dy})`);
+    taken.push({ ...box, y: box.y + dy });
+  }
+  return [...nodes.filter((n) => !has(n, "ov-pill")), ...nodes.filter((n) => has(n, "ov-pill"))];
+}
+
+function arrow(tip, toward, px, cls) {
+  const dir = geo.scale(geo.sub(toward, tip), 1 / (geo.distance(tip, toward) || 1));
+  const wing = (deg) => geo.add(tip, geo.scale(geo.rotate(dir, deg), ARROW * px));
+  return s("polyline", { class: cls, points: points([wing(28), tip, wing(-28)]) });
+}
+
+// One gap as a dashed line with arrow ends and its length. The points are in
+// the drawing's own space, so the plan and the 3D view share this.
+
+function gapMark(gap, a, b, px, units, bounds) {
+  const len = geo.distance(a, b);
+  const text = formatLength(gap.gap, units);
+  const out = [line(a, b, "ov-gap")];
+  if (len > 3 * ARROW * px) out.push(arrow(a, b, px, "ov-gap-end"), arrow(b, a, px, "ov-gap-end"));
+
+  // A short gap has no room for its label, which then goes past the wall.
+
+  const dir = len ? geo.scale(geo.sub(b, a), 1 / len) : geo.rotate(geo.SIDES[gap.side], 0);
+  const half = Math.abs(dir[0]) * (text.length * LABEL_PX * 0.29 + 6) + Math.abs(dir[1]) * 10;
+  const at = len > (2 * half + 3 * ARROW) * px ? geo.midpoint(a, b) : geo.add(b, geo.scale(dir, (half + 6) * px));
+  if (bounds) {
+    const [w, d] = [(text.length * LABEL_PX * 0.29 + 10) * px, 14 * px];
+    at[0] = Math.min(bounds.x + bounds.w - w, Math.max(bounds.x + w, at[0]));
+    at[1] = Math.min(bounds.y + bounds.h - d, Math.max(bounds.y + d, at[1]));
+  }
+  out.push(pill(at, text, px, { side: gap.side, cls: "gap" }));
+  return out;
+}
+
+// The gaps around an item. `place` turns a plan point into a point of the
+// drawing, and `bounds` is the box in view, which the labels stay inside.
+
+export function gapMarks(gaps, px, units, { place = (p) => p, bounds = null } = {}) {
+  return Object.values(gaps || {}).filter(Boolean).flatMap((gap) => gapMark(gap, place(gap.from), place(gap.to), px, units, bounds));
+}
+
+// The heights under and over an item, in the 3D view: dotted lines from the
+// floor to its base and from its top to the ceiling. `lift(z)` is the point
+// at height `z` on the item's middle.
+
+export function heightMarks(heights, lift, px, units) {
+  const out = [];
+  const mark = (side, value, z0, z1) => {
+    const [a, b] = [lift(z0), lift(z1)];
+    if (Math.abs(value) >= 1) out.push(line(a, b, "ov-height"), s("circle", { class: "ov-height-end", cx: a[0], cy: a[1], r: 3 * px }), s("circle", { class: "ov-height-end", cx: b[0], cy: b[1], r: 3 * px }));
+    out.push(pill(geo.add(geo.midpoint(a, b), [10 * px, 0]), `${side === "floor" ? "↥" : "↧"} ${formatLength(value, units)}`, px, { side, cls: "height", anchor: "start" }));
+  };
+  if (Math.abs(heights.floor) >= 1) mark("floor", heights.floor, 0, heights.base);
+  mark("ceiling", heights.ceiling, heights.top, heights.top + heights.ceiling);
+  return out;
+}
+
+// The same heights on the ceiling layer, written beside the item inside a dotted ring.
+
+export function heightNotes(item, heights, px, units) {
+  const r = Math.hypot(item.size[0], item.size[1]) / 2 + 6 * px;
+  const [x, y] = [item.position[0] + r * 0.75 + 6 * px, item.position[1] + r * 0.75 + 12 * px];
+  return [
+    s("circle", { class: "ov-height ring", cx: item.position[0], cy: item.position[1], r }),
+    pill([x, y], `↥ ${formatLength(heights.floor, units)} above floor`, px, { side: "floor", cls: "height", anchor: "start" }),
+    pill([x, y + 24 * px], `↧ ${formatLength(heights.ceiling, units)} to ceiling`, px, { side: "ceiling", cls: "height", anchor: "start" }),
+  ];
+}
+
+// The angle an item is turned to, while it turns.
+
+export function angleMark(at, angle, px) {
+  return pill(at, `${angle}°`, px, { cls: "angle" });
 }
 
 // The corner points of whatever is selected, or null.
@@ -230,8 +461,9 @@ export function pathPreview(path, cursor, px, units, closing = false) {
 // A measured span with its length.
 
 export function measureMarks(a, b, px, units) {
-  const dot = (p) => s("circle", { class: "ov-handle", cx: p[0], cy: p[1], r: 4 * px });
-  return [line(a, b, "ov-measure"), dot(a), dot(b), dimension(a, b, px, units)];
+  const dot = (p) => s("circle", { class: "ov-measure-end", cx: p[0], cy: p[1], r: 4 * px });
+  const len = geo.distance(a, b);
+  return [line(a, b, "ov-measure"), dot(a), dot(b), len < 1 ? null : pill(geo.midpoint(a, b), formatLength(len, units), px, { cls: "tape" })];
 }
 
 // The footprint of an item about to be placed.

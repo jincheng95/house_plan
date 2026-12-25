@@ -361,3 +361,196 @@ export function itemCorners(item) {
   const c = [item.position[0], item.position[1]];
   return [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map((p) => rotate(add(c, p), item.rotation || 0, c));
 }
+
+// True when the middle of `item` is over the footprint of `other`.
+
+export function itemOver(item, other) {
+  const [x, y] = rotate(sub([item.position[0], item.position[1]], [other.position[0], other.position[1]]), -(other.rotation || 0));
+  return Math.abs(x) <= other.size[0] / 2 && Math.abs(y) <= other.size[1] / 2;
+}
+
+// --- Clearances ---
+
+// The sides of an item's box in its own frame, before rotation. The front
+// faces local +y.
+
+export const SIDES = { left: [-1, 0], right: [1, 0], back: [0, -1], front: [0, 1] };
+
+// The stretch of the segment `a`-`b` whose second coordinate lies strictly
+// within `half` of zero, or null. A segment that only touches the limit is out.
+
+function clipToStrip(a, b, half) {
+  const [lo, hi] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+  const inset = Math.min(EPS, half / 2);
+  if (hi <= -half + inset || lo >= half - inset) return null;
+  if (hi === lo) return [a, b];
+  const at = (y) => {
+    const t = Math.min(1, Math.max(0, (y - a[1]) / (b[1] - a[1])));
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+  };
+  return a[1] < b[1] ? [at(-half), at(half)] : [at(half), at(-half)];
+}
+
+// The gap from each side of an item's box to the nearest wall, along the
+// item's own axes: `{ left, right, back, front }`, each `{ side, gap, from, to }`
+// or null where no wall lies that way. `from` is on the box and `to` on the
+// wall. The gap is negative where the box reaches past the wall.
+//
+// The edges of `room` and `walls` (`{ a, b }`) are wall centre lines. `face` is
+// the distance from a centre line to the wall's surface, so a gap ends on the
+// surface a tape measure would touch. `walls` alone serve an item outside
+// every room.
+
+export function clearances(item, room, walls = [], { face = 0 } = {}) {
+  const centre = [item.position[0], item.position[1]];
+  const turn = item.rotation || 0;
+  const lines = [...(room ? edges(room.polygon) : []), ...(walls || []).map((wall) => [wall.a, wall.b])];
+  const local = lines.map((line) => line.map((p) => rotate(sub(p, centre), -turn)));
+  const plan = (p) => add(centre, rotate(p, turn));
+  const out = {};
+
+  for (const [side, [dx, dy]] of Object.entries(SIDES)) {
+    const reach = (dx ? item.size[0] : item.size[1]) / 2;
+    const half = (dx ? item.size[1] : item.size[0]) / 2;
+
+    // Along the side's direction first, across it second.
+
+    const seen = ([x, y]) => [x * dx + y * dy, x * -dy + y * dx];
+    const back = ([along, across]) => [along * dx - across * dy, along * dy + across * dx];
+    let best = null;
+    for (const [a, b] of local) {
+      const piece = clipToStrip(seen(a), seen(b), half);
+      if (!piece) continue;
+      const [near, far] = piece[0][0] <= piece[1][0] ? piece : [piece[1], piece[0]];
+      if (near[0] <= 0) continue;
+      const level = far[0] - near[0] < EPS / 2;
+      const [lo, hi] = [Math.min(near[1], far[1]), Math.max(near[1], far[1])];
+      const across = level ? Math.min(Math.min(hi, half), Math.max(Math.max(lo, -half), 0)) : near[1];
+      const closer = !best || near[0] < best.along - EPS / 2 || (near[0] < best.along + EPS / 2 && Math.abs(across) < Math.abs(best.across));
+      if (closer) best = { along: near[0], across };
+    }
+    out[side] = best && { side, gap: Math.round(best.along - face - reach), from: plan(back([reach, best.across])), to: plan(back([best.along - face, best.across])) };
+  }
+  return out;
+}
+
+// --- Union and difference ---
+
+// How far to either side of an edge the inside test looks, in millimetres.
+
+const SIDE_STEP = 0.02;
+const pointKey = (p) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)}`;
+
+// Even-odd test without the allowance `pointInPolygon` makes for edges.
+
+function strictlyInside(pt, polygon) {
+  let inside = false;
+  for (const [a, b] of edges(polygon)) {
+    if (a[1] > pt[1] !== b[1] > pt[1] && pt[0] < ((b[0] - a[0]) * (pt[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+// The edge `a`-`b` cut wherever an edge of `others` meets it.
+
+function cutEdge(a, b, others) {
+  const along = sub(b, a);
+  const cuts = new Set([0, 1]);
+  const len = length(along);
+  const add01 = (t) => t * len > 1e-3 && (1 - t) * len > 1e-3 && cuts.add(t);
+  for (const [c, d] of others) {
+    const den = cross(along, sub(d, c));
+    if (Math.abs(den) > 1e-9 * len * distance(c, d)) {
+      const t = cross(sub(c, a), sub(d, c)) / den;
+      const u = cross(sub(c, a), along) / den;
+      if (u >= -1e-9 && u <= 1 + 1e-9) add01(t);
+    } else for (const p of [c, d]) if (distanceToSegment(p, a, b) < 1e-3) add01(projectParam(p, a, b));
+  }
+  const ts = [...cuts].sort((x, y) => x - y);
+  return ts.slice(1).map((t, i) => [add(a, scale(along, ts[i])), add(a, scale(along, t))]);
+}
+
+// Drops corners that lie on the straight line between their neighbours.
+
+function dropStraight(polygon) {
+  let pts = polygon.filter((p, i) => !samePoint(p, polygon[(i + 1) % polygon.length], 0));
+  for (let i = 0; pts.length > 3 && i < pts.length; ) {
+    const [a, b, c] = [pts[(i + pts.length - 1) % pts.length], pts[i], pts[(i + 1) % pts.length]];
+    if (Math.abs(cross(sub(b, a), sub(c, b))) <= 0.5 * distance(a, c)) pts = pts.filter((_, n) => n !== i);
+    else i += 1;
+  }
+  return pts;
+}
+
+// Joins directed edges into closed loops. Where several edges leave one
+// corner, the sharpest turn toward the inside is taken, so shapes that meet
+// at a corner only come out as separate loops.
+
+function chain(pieces) {
+  const from = new Map();
+  for (const piece of pieces) {
+    const key = pointKey(piece[0]);
+    if (!from.has(key)) from.set(key, []);
+    from.get(key).push(piece);
+  }
+  const take = (list, piece) => list.splice(list.indexOf(piece), 1);
+  const loops = [];
+  for (const start of pieces) {
+    const list = from.get(pointKey(start[0]));
+    if (!list.includes(start)) continue;
+    take(list, start);
+    const loop = [start[0]];
+    let piece = start;
+    while (pointKey(piece[1]) !== pointKey(start[0])) {
+      const next = from.get(pointKey(piece[1]));
+      if (!next?.length) return null;
+      const dir = sub(piece[1], piece[0]);
+      const angle = (q) => Math.atan2(cross(dir, sub(q[1], q[0])), dot(dir, sub(q[1], q[0])));
+      const best = next.reduce((p, q) => (angle(q) > angle(p) ? q : p));
+      take(next, best);
+      loop.push(best[0]);
+      piece = best;
+    }
+    loops.push(loop);
+  }
+  return loops;
+}
+
+// The outline of every point for which `keep(inOne, inTwo)` holds, as
+// `{ outers, holes }`: lists of polygons in whole millimetres.
+
+function combine(one, two, keep) {
+  const pieces = new Map();
+  for (const [mine, theirs] of [[one, two], [two, one]]) {
+    const others = edges(theirs);
+    for (const [a, b] of edges(mine)) {
+      if (samePoint(a, b, 0)) continue;
+      for (const [p, q] of cutEdge(a, b, others)) {
+        const step = scale(normal(p, q), SIDE_STEP);
+        const mid = midpoint(p, q);
+        const kept = (pt) => keep(strictlyInside(pt, one), strictlyInside(pt, two));
+        const [right, left] = [kept(add(mid, step)), kept(sub(mid, step))];
+        if (right === left) continue;
+        const piece = right ? [p, q] : [q, p];
+        pieces.set(`${pointKey(piece[0])}|${pointKey(piece[1])}`, piece);
+      }
+    }
+  }
+  const loops = chain([...pieces.values()]) || [];
+  const out = { outers: [], holes: [] };
+  for (const loop of loops) {
+    const clean = dropStraight(loop.map(roundPoint));
+    if (clean.length < 3 || polygonArea(clean) < 1) continue;
+    (signedArea(loop) > 0 ? out.outers : out.holes).push(clean);
+  }
+  return out;
+}
+
+// The floor covered by either polygon. Two shapes that share no edge and no
+// floor come back as two outers.
+
+export const polygonUnion = (one, two) => combine(one, two, (a, b) => a || b);
+
+// The floor of `one` that `two` does not cover.
+
+export const polygonDifference = (one, two) => combine(one, two, (a, b) => a && !b);

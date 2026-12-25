@@ -11,7 +11,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .model import PlanError
-from .panel import async_register_panel, async_unregister_panel
+from .panel import async_load_local, async_register_panel, async_unregister_panel
 from .services import async_setup_services
 from .store import PlanStore, async_get_hub
 from .websocket import async_setup_websocket
@@ -31,7 +31,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HousePlanConfigEntry) -> bool:
-    """Load the plan, add the panel and the card, then hand the plan to the listeners.
+    """Load the plan and the house's own products, add the panel and the card, then hand the plan to the listeners.
 
     A stored plan that fails validation stops the setup and raises a repair
     issue that names the failing record.
@@ -52,6 +52,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HousePlanConfigEntry) ->
         raise ConfigEntryError(translation_domain=DOMAIN, translation_key=ISSUE_CORRUPT, translation_placeholders={"error": str(err)}) from err
     ir.async_delete_issue(hass, DOMAIN, ISSUE_CORRUPT)
     entry.runtime_data = store
+    await async_load_local(hass)
     await async_register_panel(hass)
     async_get_hub(hass).async_attach(store)
     return True

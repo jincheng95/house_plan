@@ -4,6 +4,10 @@
 
 const RAD = Math.PI / 180;
 
+// The height a wall is cut down to in a cutaway view.
+
+export const STUB = 180;
+
 export function makeProjection({ yaw = 30, pitch = 35 } = {}) {
   const cy = Math.cos(yaw * RAD);
   const sy = Math.sin(yaw * RAD);
@@ -18,6 +22,16 @@ export function makeProjection({ yaw = 30, pitch = 35 } = {}) {
     point(x, y, z = 0) {
       return [x * cy - y * sy, (x * sy + y * cy) * sp - z * cp];
     },
+
+    // The line of plan points that land on a screen point. `origin` is the one
+    // at height 0 and `toward` points at the viewer, one millimetre long.
+    ray(across, down) {
+      const u = down / sp;
+      return { origin: [across * cy + u * sy, u * cy - across * sy, 0], toward: [sy * cp, cy * cp, sp] };
+    },
+
+    // How far up the screen one millimetre of height reaches.
+    rise: cp,
 
     // How near a point is to the viewer. Larger is nearer.
     depth(x, y, z = 0) {

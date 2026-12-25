@@ -5,25 +5,33 @@
 //
 // Each item is one group among the solids and each light one group among the
 // pools and one among the lights, so `updateItems` can swap them.
+//
+// Scope comes in as options: `floors` lists the floors to draw, and `room`
+// draws one room alone with its own walls.
 
 import { s, g, num, polyPath } from "./svg.js";
-import { add, sub, scale as mul, midpoint, pointInPolygon, roomAt, onEdge } from "./geometry.js";
-import { makeProjection, paintOrder, screenBounds } from "./project.js";
+import { add, sub, scale as mul, midpoint, pointInPolygon, roomAt, onEdge, itemOver } from "./geometry.js";
+import { STUB, makeProjection, paintOrder, screenBounds } from "./project.js";
 import { itemState, normalise } from "./state.js";
 import { lightPool, sourceHeight, pointsUp, slicePath } from "./light.js";
 import {
   makeContext, shared, gradient, pruneDefs, unit, roomsLayer, zonesLayer, poolsLayer, poolFor, wallsFor, wallThickness, stripParts,
-  labelPoint, rootClass, itemAttrs, openingButton, tally, childWithClass, swapChildren,
+  labelPoint, rootClass, itemAttrs, openingButton, tally, childWithClass, swapChildren, kindOf,
 } from "./render2d.js";
+import { categoryClass } from "./render_styles.js";
+import { roomFloor } from "./scope.js";
 import { symbolFor } from "../symbols/index.js";
 import { box, hull } from "../symbols/iso.js";
 
 const RAD = Math.PI / 180;
-const STUB = 180;
 const SLAB = 160;
-const FLAT = 30;
 
-// In a fast drawing, an item smaller than this on screen is a plain box.
+// How far a sunk item's rim may sit from the top of what holds it.
+
+const SUNK_LIP = 60;
+
+// In a fast drawing, an item smaller than this on screen is a plain box,
+// unless it is selected.
 const DETAIL_PX = 16;
 
 const matrix = (m) => `matrix(${m.map(num).join(" ")})`;
@@ -38,7 +46,8 @@ export function floorStack(plan, opts = {}) {
   return [...(plan.floors || [])]
     .sort((a, b) => (a.elevation || 0) - (b.elevation || 0) || (a.level || 0) - (b.level || 0))
     .map((floor, rank) => ({ floor, base: (floor.elevation || 0) + rank * (opts.explode || 0) }))
-    .filter(({ floor }) => !wanted || wanted.has(floor.id));
+    .filter(({ floor }) => !wanted || wanted.has(floor.id))
+    .map((entry) => (opts.room ? { ...entry, floor: roomFloor(entry.floor, opts.room, opts.selection) } : entry));
 }
 
 // How far to spread the floors, per floor, so that no floor hides the floor
@@ -210,10 +219,22 @@ function itemFrame(scene, item, base) {
   return {
     world,
     P: (lx, ly, lz = 0) => projection.point(...world(lx, ly), base + (z || 0) + lz),
-    depth: (lx, ly) => projection.ground(...world(lx, ly)),
     facing: (nx, ny) => projection.facing(nx * c - ny * sn, nx * sn + ny * c),
     shaded: (nx, ny) => projection.shaded(nx * c - ny * sn, nx * sn + ny * c),
   };
+}
+
+// True for an item set into another one: its top is at or just above the
+// other's top, its underside is inside, and its centre is over it.
+function isSunk(plan, item) {
+  const floor = plan.floors.find((f) => (f.items || []).includes(item));
+  const z = item.position[2];
+  const top = z + item.size[2];
+  return Boolean(floor) && floor.items.some((other) => {
+    if (other === item || other.path) return false;
+    const [low, high] = [other.position[2], other.position[2] + other.size[2]];
+    return z > low && z < high && Math.abs(top - high) <= SUNK_LIP && itemOver(item, other);
+  });
 }
 
 function itemSolid(scene, item, base) {
@@ -239,33 +260,25 @@ function itemSolid(scene, item, base) {
 
   const [w, d, h] = item.size;
   const frame = itemFrame(scene, item, base);
-  const symbol = symbolFor(item.kind, ctx.catalogue);
-  const env = { ...frame, scale: ctx.scale, live: ctx.live, selected, catalogue: ctx.catalogue, yaw: projection.yaw, pitch: projection.pitch };
   const footprint = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([lx, ly]) => frame.world(lx, ly));
-  const turn = `translate(${num(item.position[0])} ${num(item.position[1])}) rotate(${num(item.rotation || 0)})`;
-  const flatEnv = { scale: ctx.scale, live: ctx.live, selected, catalogue: ctx.catalogue, rotation: (item.rotation || 0) + projection.yaw };
-  const onPlane = (height) => g({ transform: matrix(projection.planeMatrix(base + z + height)) }, g({ transform: turn }, symbol.top(item, state, flatEnv)));
-  const shell = () => g(`hp-sym${state.available ? "" : " hp-unavail"}`, box(env, [-w / 2, -d / 2, 0], [w / 2, d / 2, Math.max(h, 1)], "hp-b"));
-  let nodes;
+  const env = {
+    ...frame, scale: ctx.scale, live: ctx.live, selected, catalogue: ctx.catalogue, rotation: (item.rotation || 0) + projection.yaw,
+    get sunk() {
+      return isSunk(ctx.plan, item);
+    },
+  };
+  const small = scene.fast && !selected && Math.max(w, d, h) * ctx.scale < DETAIL_PX;
+  const node = small
+    ? g(`hp-sym${state.available ? "" : " hp-unavail"}`, box(env, [-w / 2, -d / 2, 0], [w / 2, d / 2, Math.max(h, 1)], "hp-b"))
+    : symbolFor(item.kind, ctx.catalogue).solid(item, state, env);
+  return { footprint, z, node: g({ ...attrs, class: cls }, node) };
+}
 
-  if (scene.fast && Math.max(w, d, h) * ctx.scale < DETAIL_PX) {
-    nodes = [shell()];
-  } else if (symbol.iso) {
-    nodes = [symbol.iso(item, state, env)];
-  } else if (h < FLAT) {
-    nodes = [onPlane(h)];
-  } else if (symbol.face) {
-    nodes = [shell()];
-    if (frame.facing(0, 1) > 1e-6) {
-      const o = frame.P(0, d / 2, h / 2);
-      const u = sub(frame.P(1, d / 2, h / 2), o);
-      const v = sub(frame.P(0, d / 2, h / 2 - 1), o);
-      nodes.push(g({ transform: matrix([u[0], u[1], v[0], v[1], o[0], o[1]]) }, symbol.top(item, state, { ...flatEnv, rotation: 0 })));
-    }
-  } else {
-    nodes = [shell(), onPlane(h)];
-  }
-  return { footprint, z, node: g({ ...attrs, class: cls }, nodes) };
+// The item's solid in its category's colours.
+function dressedSolid(scene, item, base) {
+  const solid = itemSolid(scene, item, base);
+  solid.node.setAttribute("class", `${solid.node.getAttribute("class")} ${categoryClass(kindOf(scene.ctx, item.kind)?.category)}`);
+  return solid;
 }
 
 // --- Lights ---
@@ -376,7 +389,7 @@ function floorGroup(scene, floor, base) {
 
   const solids = wallSolids(scene, floor, base, walls);
   for (const o of floor.openings || []) if (o.kind === "door") solids.push(doorSolid(scene, o, base));
-  for (const item of floor.items || []) solids.push(itemSolid(scene, item, base));
+  for (const item of floor.items || []) solids.push(dressedSolid(scene, item, base));
   const painted = g("hp-solids");
   for (const index of paintOrder(solids, projection)) painted.append(solids[index].node);
   group.append(painted);
@@ -442,6 +455,17 @@ export function drawSpace(plan, opts = {}) {
   return root;
 }
 
+// An item that is not in the plan yet, drawn on its floor as it would stand.
+export function drawGhost(plan, floorId, item, opts = {}) {
+  const joined = { ...plan, floors: plan.floors.map((f) => (f.id === floorId ? { ...f, items: [...f.items, item] } : f)) };
+  const scene = makeScene(joined, { ...opts, live: false });
+  const entry = floorStack(plan, opts).find(({ floor }) => floor.id === floorId);
+  if (!entry) return null;
+  const { node } = dressedSolid(scene, item, entry.base);
+  for (const name of ["data-type", "data-id", "role", "tabindex"]) node.removeAttribute(name);
+  return g({ class: `${rootClass(opts)} hp-ghost`, "aria-hidden": "true" }, scene.ctx.defs, node);
+}
+
 // --- Incremental update ---
 
 // Redraws the named items and openings inside a group that `drawSpace` made,
@@ -475,7 +499,7 @@ export function updateItems(group, plan, ids, opts = {}) {
     const found = new Set();
     for (const child of [...solids.children]) {
       const id = child.getAttribute("data-id");
-      if (items.has(id)) child.replaceWith(itemSolid(scene, items.get(id), base).node);
+      if (items.has(id)) child.replaceWith(dressedSolid(scene, items.get(id), base).node);
       else if (!openings.has(id)) continue;
       else if (childWithClass(child, "hp-leaf3")) child.replaceWith(doorSolid(scene, openings.get(id), base).node);
       else for (const [name, value] of Object.entries(pieceAttrs(ctx, openings.get(id)))) child.setAttribute(name, value);

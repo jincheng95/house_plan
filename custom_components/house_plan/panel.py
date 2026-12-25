@@ -14,6 +14,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.loader import async_get_integration
 
+from . import catalogue
 from .const import DOMAIN, TITLE
 
 PANEL_PATH = "house-plan"
@@ -24,6 +25,23 @@ STATIC_ROOT = f"/{DOMAIN}_panel"
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 DATA_STATIC = f"{DOMAIN}_static_paths"
 DATA_CARD_URL = f"{DOMAIN}_card_url"
+DATA_DRAWINGS_URL = f"{DOMAIN}_drawings_url"
+LOCAL_ROOT = f"/{DOMAIN}_local"
+
+
+async def async_load_local(hass: HomeAssistant) -> None:
+    """Read the house's own products and serve their drawings, when it has any."""
+    folder = Path(hass.config.path(DOMAIN))
+    stamp = await hass.async_add_executor_job(catalogue.read_local, folder)
+    if stamp is None:
+        hass.data.pop(DATA_DRAWINGS_URL, None)
+        return
+    url = f"{LOCAL_ROOT}/{catalogue.LOCAL_DRAWINGS}"
+    served: set[str] = hass.data.setdefault(DATA_STATIC, set())
+    if url not in served:
+        await hass.http.async_register_static_paths([StaticPathConfig(url, str(folder / catalogue.LOCAL_DRAWINGS), cache_headers=False)])
+        served.add(url)
+    hass.data[DATA_DRAWINGS_URL] = f"{url}?v={stamp}"
 
 
 async def async_register_panel(hass: HomeAssistant) -> str:

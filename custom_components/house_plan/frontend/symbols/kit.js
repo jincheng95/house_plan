@@ -149,4 +149,8 @@ export function dropDoor(w, y, depth, open) {
   return open > 0.02 ? rect(-w / 2, y, w, depth * open, Math.min(12, depth * open * 0.2), "hp-b1") : null;
 }
 
+// Marks that show a device's reach, such as a camera's view or a sensor's
+// field. They are left out where `env.overlays` is false.
+export const overlay = (env, ...kids) => (env && env.overlays === false ? null : kids);
+
 export const corner = (w, h, k = 0.12, max = 80) => Math.min(max, Math.min(w, h) * k);

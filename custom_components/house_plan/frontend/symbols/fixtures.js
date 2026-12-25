@@ -1,6 +1,14 @@
 // Bathroom and kitchen fixtures seen from above. The wall side is -y.
 
 import { g, rect, centredRect, circle, ellipse, line, path, moveTo, lineTo, quadTo, corner } from "./kit.js";
+import { build, arch, flat, hollow, oval, rounded, onFront, onTop } from "./iso.js";
+import { cupboard } from "./bodies.js";
+import { polyPath } from "../lib/svg.js";
+
+// How deep a basin is, in millimetres. What is left of the height is its stand.
+
+const BASIN = 180;
+const KITCHEN_BASIN = 220;
 
 // A tap: a base on the wall side and a spout reaching toward +y.
 const tap = (x, y, reach, size) => g(null, line(x, y, x, y + reach, "hp-l hp-thick"), circle(x, y, size, "hp-b3"));
@@ -20,6 +28,21 @@ export const toilet = {
       rect(-w * 0.1, -hd + tank * 0.3, w * 0.2, tank * 0.3, 10, "hp-d"),
     );
   },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const hd = d / 2;
+    const tank = d * 0.27;
+    const ry = (d - tank) / 2;
+    const cy = hd - ry;
+    const seat = Math.min(420, h * 0.54);
+    const b = build(env);
+    b.loft(oval(w * 0.27, ry * 0.62, 0, cy - ry * 0.3), 0, oval(w * 0.46, ry, 0, cy), seat - 25, "hp-w");
+    b.extrusion(oval(w * 0.47, ry, 0, cy), seat - 25, seat, "hp-w", hollow(env, oval(w * 0.3, ry * 0.66, 0, cy + ry * 0.08), seat, oval(w * 0.16, ry * 0.36, 0, cy), seat - 170));
+    b.box([-w * 0.3, -hd, 0], [w * 0.3, -hd + tank, seat - 25], "hp-w");
+    b.box([-w * 0.48, -hd, seat - 25], [w * 0.48, -hd + tank, h], "hp-b", onTop(env, h, circle(0, -hd + tank / 2, w * 0.05, "hp-b3")));
+    return b.done();
+  },
 };
 
 export const sink = {
@@ -33,6 +56,22 @@ export const sink = {
       tap(0, -d * 0.38, d * 0.24, 26),
     );
   },
+
+  // A basin. A tall one gets a pedestal under it. Sunk into a counter or a
+  // vanity, only its rim and bowl show.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const deep = Math.min(h, BASIN);
+    const base = h - deep;
+    const rim = rounded(w, d, corner(w, d, 0.16));
+    const bowl = rounded(w * 0.8, d * 0.66, Math.min(w, d) * 0.22, 0, d * 0.07);
+    const inside = hollow(env, bowl, h, rounded(w * 0.5, d * 0.36, Math.min(w, d) * 0.16, 0, d * 0.07), base + deep * 0.2);
+    if (env.sunk) return g(null, flat(env, rim.map(([x, y]) => [x, y, h]), "hp-w"), inside);
+    const b = build(env);
+    if (base > 40) b.frustum(0, -d * 0.12, Math.min(w, d) * 0.22, 0, Math.min(w, d) * 0.16, base, "hp-w");
+    b.loft(rounded(w * 0.66, d * 0.6, Math.min(w, d) * 0.2), base, rim, h, "hp-w", inside);
+    return b.done();
+  },
 };
 
 export const vanity = {
@@ -41,11 +80,15 @@ export const vanity = {
     return g(
       null,
       centredRect(w, d, 14, "hp-b1"),
-      ellipse(0, d * 0.06, Math.min(w * 0.22, 260), d * 0.3, "hp-glass"),
-      circle(0, d * 0.1, 20, "hp-k"),
-      tap(0, -d * 0.38, d * 0.22, 24),
+      centredRect(w - 60, d - 90, 10, "hp-d hp-dash"),
       line(-w / 2, d / 2 - 30, w / 2, d / 2 - 30, "hp-d"),
+      line(0, d / 2 - 30, 0, d / 2, "hp-d"),
     );
+  },
+
+  // A cabinet with doors under a worktop. The sink is an item of its own.
+  solid(item, state, env) {
+    return cupboard(item, env, { top: 30, kick: 80 });
   },
 };
 
@@ -61,6 +104,16 @@ export const bathtub = {
       circle(-w / 2 + m + ih * 0.42, 0, 28, "hp-k"),
       rect(-w / 2 + m * 0.2, -40, m * 0.6, 80, 10, "hp-b3"),
     );
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const m = Math.min(70, d * 0.1);
+    const [iw, ih] = [w - m * 2, d - m * 2];
+    const b = build(env);
+    b.box([-w / 2, -d / 2, 0], [w / 2, d / 2, h], "hp-w", hollow(env, rounded(iw, ih, ih * 0.42), h, rounded(iw * 0.82, ih * 0.7, ih * 0.3), Math.max(60, h - 400)));
+    b.cylinder(-w / 2 + m * 0.5, 0, 14, h, h + 1, "hp-b3");
+    return b.done();
   },
 };
 
@@ -81,6 +134,23 @@ export const shower = {
       line(-hw, hd, hw, hd, "hp-cool hp-thick"),
     );
   },
+
+  // A tray, a riser with its head and a glass screen across the front.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const [hw, hd] = [w / 2, d / 2];
+    const tray = Math.min(60, h * 0.1);
+    const [x, y] = [-hw * 0.56, -hd * 0.56];
+    const top = h * 0.97;
+    const glass = [[-hw, hd - 5, tray], [hw, hd - 5, tray], [hw, hd - 5, h], [-hw, hd - 5, h]];
+    const b = build(env);
+    b.box([-hw, -hd, 0], [hw, hd, tray], "hp-w", onTop(env, tray, centredRect(w * 0.86, d * 0.86, 20, "hp-d"), circle(0, 0, 45, "hp-b3")));
+    b.cylinder(x, -hd + 20, 11, h * 0.45, top, "hp-b3");
+    b.tube([x, -hd + 20, top - 11], [x, y, top - 11], 11, 11, "hp-b3");
+    b.cylinder(x, y, Math.min(w, d) * 0.11, top - 45, top - 24, "hp-b");
+    b.part([-hw, hd - 10, tray], [hw, hd, h], flat(env, glass, "hp-glass3"));
+    return b.done();
+  },
 };
 
 export const kitchen_sink = {
@@ -100,5 +170,71 @@ export const kitchen_sink = {
       path(moveTo(w * 0.1, -d / 2 + d * 0.12) + quadTo(-w * 0.02, top + bh * 0.1, -w * 0.12, top + bh * 0.34), "hp-l hp-thick"),
       circle(w * 0.1, -d / 2 + d * 0.12, 26, "hp-b3"),
     );
+  },
+
+  // Two bowls hung in a worktop. A tall one stands on its own cabinet.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const deep = Math.min(h, KITCHEN_BASIN);
+    const y = d * 0.05;
+    const bowl = (x, bw) => hollow(env, rounded(bw, d * 0.62, 40, x, y), h, rounded(bw * 0.84, d * 0.5, 30, x, y), h - deep * 0.85, "hp-b3", "hp-glass");
+    const [big, small] = [w * 0.5, w * 0.28];
+    const bowls = [bowl(-w * 0.44 + big / 2, big), bowl(w * 0.11 + small / 2, small)];
+    if (env.sunk) return g(null, flat(env, [[-w / 2, -d / 2, h], [w / 2, -d / 2, h], [w / 2, d / 2, h], [-w / 2, d / 2, h]], "hp-b1"), bowls);
+    if (h - deep > 200) return cupboard(item, env, { top: 30, kick: 80 }, bowls);
+    const b = build(env);
+    b.box([-w / 2, -d / 2, h - deep], [w / 2, d / 2, h], "hp-b1", bowls);
+    return b.done();
+  },
+};
+
+// --- Mirrors ---
+
+const FRAME = 18;
+
+// The outline of a mirror as x, z, standing on `base`. A round one takes the
+// smaller of its width and height. The first shape is the default.
+
+const MIRRORS = {
+  rect: (w, h, base) => rounded(w, h, 8, 0, base + h / 2),
+  round: (w, h, base) => oval(Math.min(w, h) / 2, Math.min(w, h) / 2, 0, base + h / 2),
+  oval: (w, h, base) => oval(w / 2, h / 2, 0, base + h / 2),
+  arch: (w, h, base) => arch(w, h, base),
+};
+
+// The glass in its frame from the front, around 0,0.
+function mirrorFace(item) {
+  const [w, , h] = item.size;
+  const shape = MIRRORS[item.shape] || MIRRORS.rect;
+  const m = Math.min(FRAME, w * 0.08, h * 0.08);
+  const draw = (outline, cls) => path(polyPath(outline.map(([x, z]) => [x, h / 2 - z])), cls);
+  const k = Math.min(w, h) * 0.12;
+  return g(
+    null,
+    draw(shape(w, h, 0), "hp-b3"),
+    draw(shape(w - m * 2, h - m * 2, m), "hp-glass"),
+    path([-1, 0.4].map((i) => moveTo(i * k - k, k * 1.2) + lineTo(i * k + k, -k * 1.2)).join(""), "hp-l"),
+  );
+}
+
+export const mirror = {
+  top(item) {
+    const [w, d, h] = item.size;
+    const across = item.shape === "round" ? Math.min(w, h) : w;
+    return g(null, centredRect(across, d, 0, "hp-b3"), rect(-across / 2 + across * 0.03, d * 0.1, across * 0.94, d * 0.4, 0, "hp-glass"));
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const outline = (MIRRORS[item.shape] || MIRRORS.rect)(w, h, 0);
+    const b = build(env);
+    b.panel(outline, -d / 2, d / 2, "hp-b3", onFront(env, d / 2, 0, h / 2, mirrorFace(item)));
+    return b.done();
+  },
+
+  // The mirror from the front, since its plan view is a sliver.
+  thumb(item) {
+    const [w, d, h] = item.size;
+    return g({ transform: `scale(${(Math.max(w, d) / Math.max(w, h)).toFixed(3)})` }, mirrorFace(item));
   },
 };

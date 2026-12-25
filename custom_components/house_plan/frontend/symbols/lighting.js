@@ -1,7 +1,7 @@
 // Light fixtures seen from above. A lit fixture fills with its own colour.
 
 import { g, rect, centredRect, circle, path, moveTo, lineTo, quadTo, lit, rays, beamTicks, effectRing } from "./kit.js";
-import { cyl, frustum, stick, disc } from "./iso.js";
+import { build, onTop } from "./iso.js";
 
 export const ceiling_light = {
   top(item, state) {
@@ -14,6 +14,15 @@ export const ceiling_light = {
       rays(state, r * 1.16, r * 1.4), effectRing(state, r * 1.62),
     );
   },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
+    const b = build(env);
+    b.cylinder(0, 0, r * 0.6, h * 0.75, h, "hp-b3");
+    lit(state, b.frustum(0, 0, r * 0.82, 0, r, h * 0.75));
+    return b.done();
+  },
 };
 
 export const pendant_light = {
@@ -22,11 +31,17 @@ export const pendant_light = {
     return g(null, lit(state, circle(0, 0, r)), circle(0, 0, r * 0.45, "hp-d"), circle(0, 0, r * 0.12, "hp-k"), rays(state, r * 1.16, r * 1.4), effectRing(state, r * 1.62));
   },
 
-  iso(item, state, env) {
-    const [w, , h] = item.size;
-    const r = w / 2;
+  // The shade hangs from a canopy on a cord.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
     const shade = Math.min(h * 0.4, 220);
-    return g(null, stick(env, [0, 0, shade], [0, 0, h], "hp-l"), lit(state, frustum(env, 0, 0, r, 0, r * 0.35, shade)));
+    const canopy = Math.min(h * 0.06, 30);
+    const b = build(env);
+    lit(state, b.frustum(0, 0, r, 0, r * 0.35, shade));
+    b.cylinder(0, 0, 5, shade, h - canopy, "hp-k");
+    b.cylinder(0, 0, Math.min(r, 60), h - canopy, h, "hp-b3");
+    return b.done();
   },
 };
 
@@ -34,6 +49,17 @@ export const recessed_light = {
   top(item, state) {
     const r = Math.min(item.size[0], item.size[1]) / 2;
     return g(null, circle(0, 0, r, "hp-b"), lit(state, circle(0, 0, r * 0.62)), rays(state, r * 1.2, r * 1.5), effectRing(state, r * 1.8));
+  },
+
+  // The trim ring shows below the ceiling and the can sits above it.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
+    const trim = Math.min(8, h * 0.3);
+    const b = build(env);
+    lit(state, b.cylinder(0, 0, r, 0, trim));
+    b.cylinder(0, 0, r * 0.78, trim, h, "hp-b3");
+    return b.done();
   },
 };
 
@@ -48,6 +74,23 @@ export const spot_light = {
       circle(0, d / 2 - r, r * 0.45, "hp-d"),
       beamTicks(state, d / 2 + w * 0.1, w * 0.3, w * 0.3),
     );
+  },
+
+  // The head leans by the light's own tilt.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const tilt = ((item.light ? item.light.tilt : 25) * Math.PI) / 180;
+    const r = Math.min(w * 0.4, d * 0.32, h * 0.3);
+    const reach = Math.min(d / 2 - r, h * 0.42 - r * 0.6);
+    const [sy, sz] = [Math.sin(tilt), -Math.cos(tilt)];
+    const mid = h * 0.45;
+    const along = (t) => [0, sy * t, mid + sz * t];
+    const b = build(env);
+    b.cylinder(0, 0, r * 0.8, h * 0.88, h, "hp-b3");
+    b.cylinder(0, 0, 7, mid, h * 0.88, "hp-b3");
+    b.tube(along(-reach), along(reach * 0.65), r * 0.8, r, "hp-b");
+    lit(state, b.tube(along(reach * 0.65), along(reach), r, r));
+    return b.done();
   },
 };
 
@@ -64,6 +107,15 @@ export const flood_light = {
       beamTicks(state, hd + d * 0.12, d * 0.3, w * 0.3),
     );
   },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const b = build(env);
+    b.box([-w * 0.14, -d / 2, h * 0.3], [w * 0.14, -d * 0.2, h * 0.7], "hp-b3");
+    b.box([-w / 2, -d * 0.2, 0], [w / 2, d * 0.32, h], "hp-b");
+    lit(state, b.box([-w * 0.46, d * 0.32, h * 0.05], [w * 0.46, d / 2, h * 0.95], null));
+    return b.done();
+  },
 };
 
 export const floor_lamp = {
@@ -79,16 +131,15 @@ export const floor_lamp = {
     );
   },
 
-  iso(item, state, env) {
-    const [w, , h] = item.size;
-    const r = w / 2;
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
     const shade = Math.min(320, h * 0.22);
-    return g(
-      null,
-      cyl(env, 0, 0, r * 0.7, 0, 30, "hp-b3"),
-      stick(env, [0, 0, 30], [0, 0, h - shade], "hp-l hp-thick"),
-      lit(state, frustum(env, 0, 0, r, h - shade, r * 0.7, h)),
-    );
+    const b = build(env);
+    b.cylinder(0, 0, r * 0.75, 0, 25, "hp-b3");
+    b.cylinder(0, 0, 12, 25, h - shade, "hp-b3");
+    lit(state, b.frustum(0, 0, r, h - shade, r * 0.7, h));
+    return b.done();
   },
 };
 
@@ -104,16 +155,15 @@ export const uplighter = {
     );
   },
 
-  iso(item, state, env) {
-    const [w, , h] = item.size;
-    const r = w / 2;
-    return g(
-      null,
-      cyl(env, 0, 0, r * 0.8, 0, 30, "hp-b3"),
-      stick(env, [0, 0, 30], [0, 0, h - 160], "hp-l hp-thick"),
-      frustum(env, 0, 0, r * 0.25, h - 160, r, h, "hp-b"),
-      lit(state, disc(env, 0, 0, r * 0.85, h)),
-    );
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
+    const bowl = Math.min(160, h * 0.2);
+    const b = build(env);
+    b.cylinder(0, 0, r * 0.85, 0, 25, "hp-b3");
+    b.cylinder(0, 0, 14, 25, h - bowl, "hp-b3");
+    b.frustum(0, 0, r * 0.25, h - bowl, r, h, "hp-b", onTop(env, h, lit(state, circle(0, 0, r * 0.88))));
+    return b.done();
   },
 };
 
@@ -129,15 +179,15 @@ export const table_lamp = {
     return g(null, lit(state, circle(0, 0, r)), path(d, "hp-d"), circle(0, 0, r * 0.5, "hp-d"), rays(state, r * 1.16, r * 1.4), effectRing(state, r * 1.62));
   },
 
-  iso(item, state, env) {
-    const [w, , h] = item.size;
-    const r = w / 2;
-    return g(
-      null,
-      cyl(env, 0, 0, r * 0.45, 0, h * 0.12, "hp-b3"),
-      stick(env, [0, 0, h * 0.12], [0, 0, h * 0.5], "hp-l hp-thick"),
-      lit(state, frustum(env, 0, 0, r, h * 0.48, r * 0.6, h)),
-    );
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
+    const b = build(env);
+    b.cylinder(0, 0, r * 0.5, 0, h * 0.05, "hp-b3");
+    b.frustum(0, 0, r * 0.38, h * 0.05, r * 0.2, h * 0.42, "hp-b3");
+    b.cylinder(0, 0, 8, h * 0.42, h * 0.5, "hp-b3");
+    lit(state, b.frustum(0, 0, r, h * 0.5, r * 0.62, h));
+    return b.done();
   },
 };
 
@@ -152,6 +202,21 @@ export const wall_light = {
       lit(state, path(moveTo(-hw * 0.85, -hd + d * 0.22) + lineTo(hw * 0.85, -hd + d * 0.22) + quadTo(hw * 0.85, hd, 0, hd) + quadTo(-hw * 0.85, hd, -hw * 0.85, -hd + d * 0.22) + "Z")),
       beamTicks(state, hd + d * 0.14, d * 0.3, w * 0.26),
     );
+  },
+
+  // A half-round shade on a wall plate.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const back = -d / 2 + d * 0.18;
+    const shade = [];
+    for (let i = 0; i <= 12; i += 1) {
+      const a = (i / 12) * Math.PI;
+      shade.push([Math.cos(a) * w * 0.44, back + Math.sin(a) * (d / 2 - back)]);
+    }
+    const b = build(env);
+    b.box([-w / 2, -d / 2, 0], [w / 2, back, h], "hp-b3");
+    lit(state, b.extrusion(shade, h * 0.08, h * 0.92, null));
+    return b.done();
   },
 };
 
@@ -176,6 +241,17 @@ export const bulb = {
       rays(state, r * 0.9, r * 1.15),
       effectRing(state, r * 1.4),
     );
+  },
+
+  // The screw base is at the top and the globe hangs below it.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d, h) / 2;
+    const b = build(env);
+    lit(state, b.ball(0, 0, r, r));
+    b.frustum(0, 0, r * 0.75, r * 1.65, r * 0.45, Math.max(r * 1.7, h * 0.75), "hp-b");
+    b.cylinder(0, 0, r * 0.42, Math.max(r * 1.7, h * 0.75), Math.max(r * 2, h), "hp-b3");
+    return b.done();
   },
 };
 
@@ -202,9 +278,9 @@ export const tree_lights = {
     return g(null, tiers, lamps, rays(state, r * 1.06, r * 1.2, 12), effectRing(state, r * 1.32));
   },
 
-  iso(item, state, env) {
-    const [w, , h] = item.size;
-    const r = w / 2;
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
     const lamps = [];
     for (let i = 0; i < 12; i += 1) {
       const a = i * 2.4;
@@ -212,13 +288,11 @@ export const tree_lights = {
       const rr = r * (1 - z / h) * 0.95;
       lamps.push(lit(state, circle(...env.P(Math.cos(a) * rr, Math.sin(a) * rr, z), r * 0.05)));
     }
-    return g(
-      null,
-      cyl(env, 0, 0, r * 0.12, 0, h * 0.12, "hp-b3"),
-      frustum(env, 0, 0, r, h * 0.1, r * 0.55, h * 0.42, "hp-b"),
-      frustum(env, 0, 0, r * 0.7, h * 0.38, r * 0.3, h * 0.72, "hp-b1"),
-      frustum(env, 0, 0, r * 0.4, h * 0.68, 4, h, "hp-b"),
-      lamps,
-    );
+    const b = build(env);
+    b.cylinder(0, 0, r * 0.12, 0, h * 0.1, "hp-b3");
+    b.frustum(0, 0, r, h * 0.1, r * 0.55, h * 0.42, "hp-b");
+    b.frustum(0, 0, r * 0.7, h * 0.38, r * 0.3, h * 0.72, "hp-b1");
+    b.frustum(0, 0, r * 0.4, h * 0.68, 4, h, "hp-b");
+    return b.done(lamps);
   },
 };

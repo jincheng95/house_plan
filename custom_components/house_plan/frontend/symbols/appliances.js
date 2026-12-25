@@ -2,6 +2,12 @@
 // drops out of the front; a running machine shows a quiet moving mark.
 
 import { g, rect, centredRect, circle, line, path, moveTo, lineTo, quadTo, arc, at, arcs, wave, waveY, leaf, dropDoor, corner } from "./kit.js";
+import { build, flat, rounded, onFront, onTop } from "./iso.js";
+import { frontLoader, swungDoor } from "./bodies.js";
+
+// The robot's width as a share of its dock's depth.
+
+const ROBOT = 0.764;
 
 // The cabinet. `cut` leaves room at the front for a door drawn apart.
 const body = (w, d, cut = 0) => rect(-w / 2, -d / 2, w, d - cut, corner(w, d, 0.06, 40), "hp-b");
@@ -24,6 +30,24 @@ export const fridge = {
       path(moveTo(-w * 0.12, -d * 0.18) + lineTo(w * 0.12, -d * 0.02) + moveTo(w * 0.12, -d * 0.18) + lineTo(-w * 0.12, -d * 0.02) + moveTo(0, -d * 0.22) + lineTo(0, d * 0.02), "hp-d"),
     );
   },
+
+  // Two doors over a freezer drawer. The left door swings.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const [hw, hd] = [w / 2, d / 2];
+    const t = Math.min(70, d * 0.1);
+    const y = hd - t;
+    const split = h * 0.34;
+    const open = state.open > 0.02;
+    const handle = (x) => onFront(env, hd, x, (split + h) / 2, line(0, -(h - split) * 0.3, 0, (h - split) * 0.3, "hp-l hp-thick"));
+    const b = build(env);
+    b.box([-hw, -hd, 0], [hw, y, h], "hp-b", open ? onFront(env, y, -w / 4, (split + h) / 2, rect(-w * 0.23, -(h - split) * 0.48, w * 0.46, (h - split) * 0.96, 0, "hp-w"), [-0.25, 0, 0.25].map((k) => line(-w * 0.23, (h - split) * k, w * 0.23, (h - split) * k, "hp-d"))) : null);
+    b.box([-hw, y, 0], [hw, hd, split], "hp-b1", onFront(env, hd, 0, split * 0.82, line(-w * 0.3, 0, w * 0.3, 0, "hp-l hp-thick")));
+    b.box([0, y, split], [hw, hd, h], "hp-b1", handle(w * 0.06));
+    if (open) swungDoor(b, -hw, y, hw, state.open, split, h);
+    else b.box([-hw, y, split], [0, hd, h], "hp-b1", handle(-w * 0.06));
+    return b.done();
+  },
 };
 
 export const dishwasher = {
@@ -44,6 +68,12 @@ export const dishwasher = {
       open ? null : line(-w * 0.2, hd - t / 2, w * 0.2, hd - t / 2, "hp-l hp-thick"),
       open ? [dropDoor(w, hd, d * 0.9, state.open), rect(-w * 0.4, hd + d * 0.9 * state.open * 0.14, w * 0.8, d * 0.9 * state.open * 0.72, 16, "hp-d")] : null,
     );
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const face = [rect(-w / 2, -h / 2, w, h * 0.13, 0, "hp-b3"), circle(w * 0.4, -h * 0.435, h * 0.012, state.running ? "hp-acc-f" : "hp-k"), line(-w * 0.36, -h * 0.29, w * 0.36, -h * 0.29, "hp-l hp-thick"), line(-w / 2, h * 0.39, w / 2, h * 0.39, "hp-l")];
+    return frontLoader(item, state, env, face, { from: h * 0.11, to: h, racks: 2 });
   },
 };
 
@@ -68,6 +98,23 @@ export const range = {
       state.open > 0.02 ? dropDoor(w, hd, d * 0.7, state.open) : null,
     );
   },
+
+  // Four burners on top, knobs and an oven door on the front.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const hot = state.running || state.on;
+    const r = Math.min(w, d) * 0.13;
+    const burner = (x, y, size) => [circle(x, y, size, hot ? "hp-w hp-warm" : "hp-w"), circle(x, y, size * 0.5, hot ? "hp-warm" : "hp-d")];
+    const face = [
+      [-2, -1, 0, 1, 2].map((i) => circle(i * w * 0.15, -h * 0.44, h * 0.022, "hp-k")),
+      line(-w / 2, -h * 0.38, w / 2, -h * 0.38, "hp-l"),
+      line(-w * 0.38, -h * 0.33, w * 0.38, -h * 0.33, "hp-l hp-thick"),
+      rect(-w * 0.34, -h * 0.24, w * 0.68, h * 0.3, 10, hot ? "hp-w hp-warm" : "hp-b3"),
+      line(-w / 2, h * 0.27, w / 2, h * 0.27, "hp-l"),
+    ];
+    const top = onTop(env, h, burner(-w * 0.24, -d * 0.2, r), burner(w * 0.24, -d * 0.2, r * 0.78), burner(-w * 0.24, d * 0.18, r * 0.78), burner(w * 0.24, d * 0.18, r));
+    return frontLoader(item, state, env, face, { from: h * 0.23, to: h * 0.88, racks: 2 }, top);
+  },
 };
 
 export const hood = {
@@ -81,6 +128,18 @@ export const hood = {
       rect(w * 0.04, -d * 0.3, w * 0.36, d * 0.6, 10, "hp-d"),
       on ? [-0.22, 0.22].map((k, i) => g(`hp-pulse hp-n${i}`, waveY(w * k, d * 0.2, -d * 0.2, d * 0.05, "hp-acc"))) : null,
     );
+  },
+
+  // A low canopy with the duct cover behind it.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const lip = Math.min(h * 0.4, 90);
+    const duct = h > 300 ? [w * 0.2, -d / 2 + Math.min(300, d * 0.6)] : [w * 0.44, d * 0.2];
+    const on = state.running || state.on;
+    const b = build(env);
+    b.box([-w / 2, -d / 2, 0], [w / 2, d / 2, lip], "hp-b", onFront(env, d / 2, 0, lip / 2, [-1, 0, 1].map((i) => circle(w * 0.36 + i * w * 0.04, 0, lip * 0.12, on ? "hp-acc-f" : "hp-k"))));
+    b.box([-duct[0], -d / 2, lip], [duct[0], duct[1], h], "hp-b1");
+    return b.done();
   },
 };
 
@@ -102,6 +161,22 @@ export const microwave = {
       rect(hw - w * 0.26, hd - t, w * 0.26, t, t * 0.3, "hp-b3"),
     );
   },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const [hw, hd] = [w / 2, d / 2];
+    const t = d * 0.08;
+    const y = hd - t;
+    const door = w * 0.74;
+    const open = state.open > 0.02;
+    const keys = [0, 1, 2, 3].map((i) => circle(0, h * (-0.1 + 0.14 * i), h * 0.035, "hp-k"));
+    const b = build(env);
+    b.box([-hw, -hd, 0], [hw, y, h], "hp-b", open ? onFront(env, y, -hw + door / 2, h / 2, centredRect(door * 0.86, h * 0.78, 8, "hp-w")) : null);
+    b.box([-hw + door, y, 0], [hw, hd, h], "hp-b3", onFront(env, hd, hw - (w - door) / 2, h / 2, rect(-w * 0.09, -h * 0.4, w * 0.18, h * 0.16, 4, state.running ? "hp-acc-f" : "hp-w"), keys));
+    if (open) swungDoor(b, -hw, y, door, state.open, 0, h);
+    else b.box([-hw, y, 0], [-hw + door, hd, h], "hp-b1", onFront(env, hd, -hw + door / 2, h / 2, centredRect(door * 0.74, h * 0.66, 10, state.running ? "hp-w hp-warm" : "hp-b3")));
+    return b.done();
+  },
 };
 
 export const coffee_machine = {
@@ -121,6 +196,20 @@ export const coffee_machine = {
         ? [-0.5, 0.5].map((k, i) => g(`hp-pulse hp-n${i}`, waveY(r * k, cy - r * 0.2, cy - r * 2.1, r * 0.3, "hp-warm")))
         : null,
     );
+  },
+
+  // A tank at the back, a brew head on top and a cup between head and tray.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const y = -d / 2 + d * 0.45;
+    const cup = Math.min(w * 0.2, d * 0.16);
+    const b = build(env);
+    b.box([-w / 2, -d / 2, 0], [w / 2, y, h], "hp-b");
+    b.box([-w * 0.46, y, 0], [w * 0.46, d / 2, h * 0.1], "hp-b3");
+    b.box([-w / 2, y, h * 0.68], [w / 2, d * 0.42, h], "hp-b1", onFront(env, d * 0.42, 0, h * 0.84, circle(0, 0, h * 0.05, state.on || state.running ? "hp-acc-f" : "hp-k")));
+    b.frustum(0, (y + d / 2) / 2, cup * 0.7, h * 0.1, cup, h * 0.36, "hp-w");
+    if (state.running) b.cylinder(0, (y + d / 2) / 2, 4, h * 0.36, h * 0.68, "hp-warm-f");
+    return b.done();
   },
 };
 
@@ -148,14 +237,41 @@ function laundry(item, state, dryer) {
   );
 }
 
-export const washer = { top: (item, state) => laundry(item, state, false) };
-export const dryer = { top: (item, state) => laundry(item, state, true) };
+// A front loader: controls along the top edge and a round door below them.
+function laundrySolid(item, state, env, dryer) {
+  const [w, d, h] = item.size;
+  const hd = d / 2;
+  const r = Math.min(w * 0.33, h * 0.27);
+  const cz = h * 0.46;
+  const open = state.open > 0.02;
+  const paddles = [0, 120, 240].map((deg) => g({ transform: `rotate(${deg})` }, line(0, -r * 0.3, 0, -r * 0.74, state.running ? "hp-acc hp-thick" : "hp-d")));
+  const drum = [circle(0, 0, r, "hp-b1"), circle(0, 0, r * 0.78, dryer || open ? "hp-w" : "hp-glass"), g(state.running ? "hp-spin" : null, circle(0, 0, r * 0.78, "hp-none"), paddles)];
+  const strip = [rect(-w / 2, -h * 0.07, w, h * 0.14, 0, "hp-b3"), circle(-w * 0.32, 0, h * 0.035, "hp-w"), rect(w * 0.02, -h * 0.03, w * 0.34, h * 0.06, 6, state.running ? "hp-acc-f" : "hp-w")];
+  const b = build(env);
+  b.box([-w / 2, -hd, 0], [w / 2, hd, h], "hp-b", onFront(env, hd, 0, h * 0.93, strip), onFront(env, hd, 0, cz, drum));
+  if (open) {
+    const a = (state.open * 95 * Math.PI) / 180;
+    const door = Array.from({ length: 24 }, (_, i) => [Math.cos((i / 12) * Math.PI) * r, Math.sin((i / 12) * Math.PI) * r]).map(([u, v]) => [-r + Math.cos(a) * (u + r), hd + Math.sin(a) * (u + r), cz + v]);
+    b.part([-r * 1.2, hd, cz - r], [r, hd + r * 2, cz + r], flat(env, door, "hp-glass"));
+  }
+  return b.done();
+}
+
+export const washer = {
+  top: (item, state) => laundry(item, state, false),
+  solid: (item, state, env) => laundrySolid(item, state, env, false),
+};
+
+export const dryer = {
+  top: (item, state) => laundry(item, state, true),
+  solid: (item, state, env) => laundrySolid(item, state, env, true),
+};
 
 export const vacuum = {
   top(item, state) {
     const [w, d] = item.size;
     const hd = d / 2;
-    const r = Math.min(w, d * 0.74) / 2;
+    const r = Math.min(w, d * ROBOT) / 2;
     const cy = hd - r;
     const away = state.available && state.open > 0 && state.phase !== null && state.phase !== "docked";
     const robot = away
@@ -174,6 +290,24 @@ export const vacuum = {
       robot,
     );
   },
+
+  // The dock tower stands over the back of the robot.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const hd = d / 2;
+    const r = Math.min(w, d * ROBOT) / 2;
+    const away = state.available && state.open > 0 && state.phase !== null && state.phase !== "docked";
+    const deck = Math.min(15, h * 0.05);
+    const tall = Math.min(90, h * 0.24);
+    const y = -hd + d * 0.62;
+    const slot = deck + tall + 12;
+    const b = build(env);
+    b.extrusion(rounded(w * 0.92, d, 40), 0, deck, "hp-b3");
+    b.box([-w * 0.48, -hd, deck], [w * 0.48, -hd + d * 0.12, slot], "hp-b3");
+    if (!away) b.cylinder(0, hd - r, r, deck, deck + tall, "hp-w", onTop(env, deck + tall, circle(0, hd - r * 0.8, r * 0.24, "hp-b3")));
+    b.extrusion(rounded(w, y + hd, 45, 0, (y - hd) / 2), slot, h, "hp-b", onFront(env, y, 0, (slot + h) / 2, line(-w * 0.4, -(h - slot) * 0.16, w * 0.4, -(h - slot) * 0.16, "hp-d"), circle(0, (h - slot) * 0.1, 9, away ? "hp-k" : "hp-acc-f")));
+    return b.done();
+  },
 };
 
 export const water_heater = {
@@ -188,6 +322,19 @@ export const water_heater = {
       circle(r * 0.32, -r * 0.2, r * 0.13, "hp-warm-f"),
       hot ? g("hp-pulse", waveY(0, r * 0.1, r * 0.55, r * 0.1, "hp-warm")) : circle(0, r * 0.3, r * 0.08, "hp-k"),
     );
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
+    const hot = state.on || state.running;
+    const b = build(env);
+    b.cylinder(0, 0, r, 0, h * 0.9, "hp-b");
+    b.frustum(0, 0, r, h * 0.9, r * 0.8, h * 0.94, "hp-b1");
+    b.cylinder(-r * 0.4, 0, 14, h * 0.94, h, "hp-cool-f");
+    b.cylinder(r * 0.4, 0, 14, h * 0.94, h, "hp-warm-f");
+    b.box([-r * 0.24, r * 0.97, h * 0.14], [r * 0.24, r, h * 0.26], "hp-b3", onFront(env, r, 0, h * 0.2, circle(0, 0, r * 0.08, hot ? "hp-warm-f" : "hp-k")));
+    return b.done();
   },
 };
 
@@ -209,6 +356,18 @@ export const furnace = {
       at(0, d * 0.2, g(hot ? "hp-flicker" : null, path(flame(w * 0.1), hot ? "hp-warm-f" : "hp-d"))),
     );
   },
+
+  // The cabinet, with the start of its duct on top.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const top = h * 0.86;
+    const hot = state.running;
+    const face = [line(-w / 2, 0, w / 2, 0, "hp-l"), [-1, 0, 1].map((i) => line(-w * 0.3, -top * 0.3 + i * top * 0.04, w * 0.3, -top * 0.3 + i * top * 0.04, "hp-d")), circle(0, top * 0.2, w * 0.13, "hp-w"), at(0, top * 0.2, g(hot ? "hp-flicker" : null, path(flame(w * 0.08), hot ? "hp-warm-f" : "hp-d")))];
+    const b = build(env);
+    b.box([-w / 2, -d / 2, 0], [w / 2, d / 2, top], "hp-b", onFront(env, d / 2, 0, top / 2, face));
+    b.box([-w * 0.36, -d * 0.36, top], [w * 0.36, d * 0.2, h], "hp-b1");
+    return b.done();
+  },
 };
 
 export const printer = {
@@ -224,6 +383,15 @@ export const printer = {
       circle(w * 0.38, -hd + d * 0.26, d * 0.035, state.on || state.running ? "hp-acc-f" : "hp-k"),
     );
   },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const on = state.on || state.running;
+    const face = [rect(-w * 0.34, -h * 0.2, w * 0.68, h * 0.16, 4, "hp-k"), state.running ? rect(-w * 0.28, -h * 0.12, w * 0.56, h * 0.08, 0, "hp-w hp-pulse") : null, line(-w * 0.46, h * 0.2, w * 0.46, h * 0.2, "hp-l"), circle(w * 0.42, -h * 0.34, h * 0.03, on ? "hp-acc-f" : "hp-k")];
+    const b = build(env);
+    b.extrusion(rounded(w, d, corner(w, d, 0.08)), 0, h, "hp-b", onFront(env, d / 2, 0, h / 2, face), onTop(env, h, rect(-w * 0.36, -d * 0.3, w * 0.72, d * 0.52, 8, "hp-b3")));
+    return b.done();
+  },
 };
 
 export const appliance = {
@@ -236,5 +404,14 @@ export const appliance = {
       body(w, d),
       path(moveTo(-r * 0.6, -r * 0.7) + arc(r, r * 0.6, -r * 0.7, 0, 1) + moveTo(0, -r * 1.15) + lineTo(0, -r * 0.1), on ? "hp-acc hp-thick" : "hp-l hp-thick"),
     );
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, h) * 0.13;
+    const mark = path(moveTo(-r * 0.6, -r * 0.7) + arc(r, r * 0.6, -r * 0.7, 0, 1) + moveTo(0, -r * 1.15) + lineTo(0, -r * 0.1), state.on || state.running ? "hp-acc hp-thick" : "hp-l hp-thick");
+    const b = build(env);
+    b.box([-w / 2, -d / 2, 0], [w / 2, d / 2, h], "hp-b", onFront(env, d / 2, 0, h / 2, mark));
+    return b.done();
   },
 };

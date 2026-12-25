@@ -85,7 +85,7 @@ export default class SettingsView {
       field("Home Assistant floor", h("span", { "data-key": `${floor.id}.ha` }, haFloor)),
       field("Level", h("input", { ...level, onchange: relevel })),
       this.length(`${floor.id}.elevation`, "Elevation", floor.elevation, (v) => set({ elevation: v }), "m", LIMITS.elevation),
-      this.length(`${floor.id}.ceiling`, "Ceiling height", floor.ceiling_height, (v) => set({ ceiling_height: v }), "m", LIMITS.ceiling),
+      this.length(`${floor.id}.ceiling`, "Ceiling height", floor.ceiling_height, (v) => this.setCeiling(floor.id, v), "m", LIMITS.ceiling),
       h(
         "div",
         { class: "row floor-actions" },
@@ -94,6 +94,13 @@ export default class SettingsView {
         iconButton("mdi:delete-outline", `Delete ${floor.name}`, () => this.deleteFloor(floor)),
       ),
     );
+  }
+
+  // Ceiling items keep their distance to the ceiling.
+
+  setCeiling(floorId, mm) {
+    const kinds = this.ctx.catalogue().byId;
+    this.edit((plan) => model.keepHung(plan, model.findFloor(plan, floorId), (id) => kinds[id], () => model.updateFloor(plan, floorId, { ceiling_height: mm })));
   }
 
   renderFloors() {
@@ -263,7 +270,7 @@ export default class SettingsView {
   apply() {
     if (!this.checked) return;
     this.ctx.store.replace(this.checked);
-    this.ctx.state.floorId = null;
+    this.ctx.setScope({ floor: null, room: null });
     this.clearCheck();
     this.ctx.toast("Imported. Review the plan, then save. Undo brings the old plan back.");
   }

@@ -168,12 +168,3 @@ export function download(name, text, type = "application/json") {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-// True while the user types in a field, so single-key shortcuts stay out of the way.
-
-export function typing(ev) {
-  const el = ev.composedPath?.()[0] || ev.target;
-  if (!el?.tagName) return false;
-  const tag = el.tagName.toLowerCase();
-  return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable || tag.startsWith("ha-");
-}

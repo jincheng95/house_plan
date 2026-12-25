@@ -1,18 +1,30 @@
 """The item catalogue: every kind, where a new item sits, and the kinds that suit an entity.
 
-`catalogue.json` is read once, when this module is imported.
+`catalogue.json` is read once, when this module is imported. It lists kinds
+only. Products are local: a house lists the ones it owns in
+`<config>/house_plan/models.json`, with their drawings in `models.js` beside it.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 import re
 from typing import Any
 
+_LOGGER = logging.getLogger(__name__)
+
 CATALOGUE_PATH = Path(__file__).parent / "catalogue.json"
+LOCAL_MODELS = "models.json"
+LOCAL_DRAWINGS = "models.js"
 
 MOUNT_CEILING = "ceiling"
+
+# Where a kind is placed when its entry leaves `place` out. `floor` and
+# `ceiling` kinds are placed on the plan, `free` ones in 3D.
+
+PLACE_BY_MOUNT = {"floor": "floor", "ceiling": "ceiling", "wall": "free", "surface": "free"}
 
 # Suggestion scores. A longer keyword is a stronger hint, so its length adds to the score.
 
@@ -25,18 +37,81 @@ SCORE_GENERIC = -2
 
 
 def load(path: Path = CATALOGUE_PATH) -> dict[str, Any]:
-    """Read the catalogue file."""
-    return json.loads(path.read_text(encoding="utf-8"))
+    """Read the catalogue file and fill in each kind's `place`."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for kind in data["kinds"]:
+        kind.setdefault("place", PLACE_BY_MOUNT[kind["mount"]])
+    data.setdefault("models", [])
+    return data
 
 
 CATALOGUE: dict[str, Any] = load()
 KINDS: dict[str, dict[str, Any]] = {kind["id"]: kind for kind in CATALOGUE["kinds"]}
 
 
+def _is_model(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    names, size = entry.get("names"), entry.get("size")
+    return (
+        isinstance(names, list)
+        and bool(names)
+        and all(isinstance(name, str) and name for name in names)
+        and entry.get("kind") in KINDS
+        and isinstance(size, list)
+        and len(size) == 3
+        and all(type(v) is int and v > 0 for v in size)
+        and isinstance(entry.get("drawing", ""), str)
+    )
+
+
+def read_local(folder: Path) -> int | None:
+    """Take the house's own products from `folder` into the catalogue.
+
+    `models.json` is a list of `{names, kind, size, drawing}`. An entry that
+    names an unknown kind or has a bad size is left out with a warning.
+    Returns the change time of `models.js` in the same folder, or None when
+    the house has no drawings of its own.
+    """
+    models: list[dict[str, Any]] = []
+    try:
+        listed = json.loads((folder / LOCAL_MODELS).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        listed = []
+    except (OSError, ValueError) as err:
+        _LOGGER.warning("Could not read %s: %s", folder / LOCAL_MODELS, err)
+        listed = []
+    for entry in listed if isinstance(listed, list) else []:
+        if _is_model(entry):
+            models.append(entry)
+        else:
+            _LOGGER.warning("Skipped a product in %s: %s", folder / LOCAL_MODELS, entry)
+    CATALOGUE["models"] = models
+    try:
+        return (folder / LOCAL_DRAWINGS).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 def category(kind_id: str) -> str | None:
     """The category of a kind, or None for an unknown kind."""
     entry = KINDS.get(kind_id)
     return None if entry is None else entry["category"]
+
+
+def shapes(kind_id: str) -> tuple[str, ...]:
+    """The shapes a kind can take, its default first. Empty for a kind with one shape."""
+    entry = KINDS.get(kind_id)
+    return () if entry is None else tuple(entry.get("shapes", ()))
+
+
+def default_size(kind_id: str, model: str = "") -> list[int]:
+    """The size of a new item: the product's own when the catalogue knows the model, else the kind's."""
+    name = model.strip().lower()
+    for entry in CATALOGUE["models"]:
+        if entry["kind"] == kind_id and name in (n.lower() for n in entry["names"]):
+            return list(entry["size"])
+    return list(KINDS[kind_id]["size"])
 
 
 def default_z(kind_id: str, ceiling_height: int, height: int | None = None) -> int:

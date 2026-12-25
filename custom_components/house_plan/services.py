@@ -49,7 +49,7 @@ _POINT_2D_OR_3D = probatio.All(_NUMBERS, probatio.Length(min=2, max=3))
 _POINT_3D = probatio.All(_NUMBERS, probatio.Length(min=3, max=3))
 _POLYGON = [probatio.All(_NUMBERS, probatio.Length(min=2, max=2))]
 
-ITEM_FIELDS = ("kind", "name", "position", "rotation", "size", "device_id", "entities", "light", "path", "strip", "links_floor", "model", "notes", "locked")
+ITEM_FIELDS = ("kind", "name", "position", "rotation", "size", "device_id", "entities", "light", "path", "strip", "links_floor", "shape", "model", "notes", "locked")
 ROOM_FIELDS = ("name", "polygon", "ceiling_height")
 
 GET_PLAN_SCHEMA = probatio.Schema({probatio.Optional("floor"): _FLOOR, probatio.Optional("resolved", default=False): cv.boolean})
@@ -91,6 +91,7 @@ SET_ITEM_SCHEMA = probatio.Schema(
         probatio.Optional("path"): probatio.Any(None, [_POINT_3D]),
         probatio.Optional("strip"): probatio.Any(None, dict),
         probatio.Optional("links_floor"): probatio.Any(None, str),
+        probatio.Optional("shape"): str,
         probatio.Optional("model"): str,
         probatio.Optional("notes"): str,
         probatio.Optional("locked"): cv.boolean,
@@ -191,6 +192,8 @@ def _update_item(plan: dict[str, Any], data: dict[str, Any], floor: dict[str, An
     to_floor, to_room = _item_target(plan, data)
     position = data.get("position")
     item.update({key: data[key] for key in ITEM_FIELDS if key in data and key != "position"})
+    if "shape" not in data and item.get("shape") not in catalogue.shapes(item["kind"]):
+        item["shape"] = ""
     if "entity_id" in data:
         item["entity_id"] = data["entity_id"]
     if position is not None:
@@ -225,7 +228,8 @@ def _create_item(hass: HomeAssistant, plan: dict[str, Any], data: dict[str, Any]
     floor = floor or next(iter(plan["floors"]), None)
     if floor is None:
         raise _error("no_floor")
-    size = geometry.whole(fields.get("size") or catalogue.KINDS[kind]["size"])
+    model = fields.get("model") or ("" if facts is None else facts["model"])
+    size = geometry.whole(fields.get("size") or catalogue.default_size(kind, model))
     position = geometry.whole(fields.get("position") or _landing_spot(room, floor))
     if len(position) == 2:
         room = room or geometry.room_at(floor, position)
@@ -234,7 +238,7 @@ def _create_item(hass: HomeAssistant, plan: dict[str, Any], data: dict[str, Any]
         "id": new_id(plan, PREFIX_ITEM),
         "entity_id": entity_id,
         "device_id": None if facts is None else facts["device_id"],
-        "model": "" if facts is None else facts["model"],
+        "model": model,
         **fields,
         "kind": kind,
         "name": fields.get("name") or (facts["name"] if facts is not None and facts["name"] else catalogue.KINDS[kind]["label"]),

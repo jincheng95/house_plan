@@ -1,6 +1,7 @@
 // Calls to the integration. Every panel read and write goes through here.
 
 import { indexCatalogue, readSuggestions } from "./suggest.js";
+import { loadDrawings } from "../symbols/index.js";
 
 const DOMAIN = "house_plan";
 
@@ -35,7 +36,9 @@ export class Api {
   // The catalogue with lookups added.
 
   async catalogue() {
-    return indexCatalogue(await this.ws("catalogue/get"));
+    const catalogue = await this.ws("catalogue/get");
+    await loadDrawings(catalogue.drawings);
+    return indexCatalogue(catalogue);
   }
 
   // `{ entity_id: [kind id, ...] }`, best first.

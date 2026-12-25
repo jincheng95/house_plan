@@ -119,6 +119,33 @@ export function snapDelta(points, delta, ctx = {}) {
   return { delta: round(out), kind: aligned ? "align" : grid > 0 ? "grid" : null, guides };
 }
 
+// Pulls `pt` so that the line from `last` runs level, upright, or square to
+// the line before it (`before` to `last`), when it is within `within` degrees
+// of doing so.
+
+export function snapSquare(pt, last, before = null, { grid = 0, within = 6 } = {}) {
+  if (!last) return null;
+  const line = [pt[0] - last[0], pt[1] - last[1]];
+  const len = Math.hypot(line[0], line[1]);
+  if (!len) return null;
+  const axes = [[1, 0], [0, 1]];
+  const run = before && [last[0] - before[0], last[1] - before[1]];
+  const runLen = run && Math.hypot(run[0], run[1]);
+  if (runLen) axes.push([run[0] / runLen, run[1] / runLen], [-run[1] / runLen, run[0] / runLen]);
+  let best = null;
+  for (const axis of axes) {
+    const along = line[0] * axis[0] + line[1] * axis[1];
+    const off = Math.abs(line[0] * axis[1] - line[1] * axis[0]);
+    const angle = (Math.asin(Math.min(1, off / len)) * 180) / Math.PI;
+    if (angle <= within && (!best || angle < best.angle - 1e-6)) best = { angle, axis, along };
+  }
+  if (!best) return null;
+  const { axis } = best;
+  const step = axis[0] === 0 || axis[1] === 0 ? grid : 0;
+  const along = step ? snapToGrid(best.along, step) : best.along;
+  return round([last[0] + axis[0] * along, last[1] + axis[1] * along]);
+}
+
 // Turns snap to multiples of `step` when within `within` degrees of one.
 
 export function snapAngle(deg, { step = 90, within = 8, off = false } = {}) {

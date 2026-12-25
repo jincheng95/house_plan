@@ -33,6 +33,11 @@ export class Canvas {
     this.observer.observe(this.el);
     this.el.addEventListener("wheel", (ev) => this.wheel(ev), { passive: false });
     this.el.addEventListener("pointerenter", () => this.locate());
+
+    // A press would move the focus to the symbol under it, and the next
+    // redraw removes that symbol. The canvas keeps the focus itself.
+
+    this.el.addEventListener("mousedown", (ev) => ev.preventDefault());
   }
 
   locate() {

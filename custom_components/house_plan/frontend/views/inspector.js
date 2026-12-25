@@ -3,10 +3,12 @@
 // to the draft when it changes.
 
 import { button, checkbox, errorBox, field, h, iconButton, lengthField, option, replace, select } from "../lib/dom.js";
+import { waitingInArea } from "../lib/devices.js";
 import * as geo from "../lib/geometry.js";
 import { areaPicker, entityName, entityPicker, floorPicker } from "../lib/ha.js";
 import * as model from "../lib/model.js";
 import { loadPref, savePref } from "../lib/prefs.js";
+import { floorsFromTop, itemInRoom } from "../lib/scope.js";
 import { formatArea } from "../lib/units.js";
 
 const LIMITS = model.LIMITS;
@@ -26,6 +28,7 @@ const OPENING_KINDS = [
 ];
 
 const OPENING_TITLES = { door: "Door", window: "Window", archway: "Archway" };
+const SHAPES = { rect: "Rectangle", round: "Round", oval: "Oval", arch: "Arched" };
 const STAIRS = "structure.stairs";
 const MIN_ROOM_SIDE = 300;
 const MIN_OPENING = 200;
@@ -51,6 +54,13 @@ export class Inspector {
     return this.ctx.store.edit((plan) => change(model.findFloor(plan, this.view.floorId), plan));
   }
 
+  // The same for a change that moves an item or a ceiling. Ceiling items keep
+  // their distance to the ceiling.
+
+  hang(change) {
+    return this.edit((f, plan) => model.keepHung(plan, f, (id) => this.view.catalogue.byId[id], () => change(f, plan)));
+  }
+
   found() {
     const sel = this.view.selection;
     return sel ? model.locate(this.view.plan, sel.id) : null;
@@ -60,7 +70,8 @@ export class Inspector {
 
   title() {
     const found = this.found();
-    if (!found) return this.view.floor ? "Floor" : "Plan";
+    if (!found && this.scopedRoom()) return "Room";
+    if (!found) return this.view.floor ? "Floor" : "House";
     if (found.type === "opening") return OPENING_TITLES[found.object.kind] || "Opening";
     if (found.type === "item") return this.view.catalogue.byId[found.object.kind]?.label || "Item";
     return { room: "Room", zone: "Zone" }[found.type];
@@ -70,7 +81,19 @@ export class Inspector {
 
   name() {
     const found = this.found();
-    return (found ? found.object.name : this.view.floor?.name) || "";
+    return (found ? found.object.name : (this.scopedRoom() || this.view.floor)?.name) || "";
+  }
+
+  scopedRoom() {
+    const { floor, scope } = this.view;
+    return scope.room ? model.findRoom(floor, scope.room) : null;
+  }
+
+  // The form for when nothing is selected: the room, the floor or the house in scope.
+
+  overview() {
+    if (this.scopedRoom()) return this.roomOverview(this.scopedRoom());
+    return this.view.floor || !this.view.plan.floors.length ? this.floorForm() : this.houseForm();
   }
 
   // Redraws the form and puts the focus back on the field that had it.
@@ -80,7 +103,7 @@ export class Inspector {
     const key = active && host.contains(active) ? active.closest("[data-key]")?.dataset.key : null;
     const found = this.found();
     const forms = { room: this.roomForm, zone: this.zoneForm, opening: this.openingForm, item: this.itemForm };
-    replace(host, found ? forms[found.type].call(this, found) : this.floorForm());
+    replace(host, found ? forms[found.type].call(this, found) : this.overview());
     if (key) host.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
   }
 
@@ -145,6 +168,42 @@ export class Inspector {
 
   // --- Forms ---
 
+  houseForm() {
+    const { view } = this;
+    const row = (floor) => {
+      const note = `${floor.rooms.length} rooms, ${floor.items.length} items`;
+      const pick = () => view.setScope({ floor: floor.id, room: null });
+      return h("li", null, h("button", { class: "list-item", type: "button", onclick: pick }, h("span", { class: "grow" }, floor.name), h("span", { class: "muted" }, note)));
+    };
+    return [
+      h("p", { class: "muted" }, "The whole house is shown. Choose a floor to edit it."),
+      h("ul", { class: "list" }, floorsFromTop(view.plan).map(row)),
+    ];
+  }
+
+  // What is in the one room in scope, and the way to add more.
+
+  roomOverview(room) {
+    const { view } = this;
+    const items = view.floor.items.filter((i) => itemInRoom(view.floor, room.id, i));
+    const waiting = waitingInArea(this.ctx.hass(), view.plan, room.area_id).length;
+    const note = !room.area_id
+      ? "Link the room to a Home Assistant area to see its devices."
+      : waiting
+        ? `${waiting} ${waiting === 1 ? "device" : "devices"} in this area ${waiting === 1 ? "is" : "are"} not on the plan yet.`
+        : "Every device in this area is on the plan.";
+    return [
+      h("p", { class: "muted" }, note),
+      this.actions(
+        button("Add devices", () => view.setTool("item"), "primary", { icon: "mdi:plus" }),
+        button("Edit the room", () => view.editRoom(), "", { icon: "mdi:vector-square-edit" }),
+      ),
+      items.length
+        ? this.section(`Items (${items.length})`, this.list(items.map((i) => ["item", i.id, i.name, i.entity_id ? "" : "No entity"])))
+        : h("p", { class: "muted" }, "Nothing is placed in this room yet."),
+    ];
+  }
+
   floorForm() {
     const floor = this.view.floor;
     if (!floor) return h("p", { class: "muted" }, "The plan has no floors yet. Draw a room to add the first one.");
@@ -158,7 +217,7 @@ export class Inspector {
       h(
         "div",
         { class: "pair" },
-        this.length("floor.ceiling", "Ceiling height", floor.ceiling_height, (v) => this.edit((f) => (f.ceiling_height = v)), {
+        this.length("floor.ceiling", "Ceiling height", floor.ceiling_height, (v) => this.hang((f) => (f.ceiling_height = v)), {
           unit: "m",
           min: LIMITS.ceiling[0],
           max: LIMITS.ceiling[1],
@@ -209,7 +268,7 @@ export class Inspector {
       this.text("room.name", "Name", room.name, (name) => name && this.edit((f) => model.updateRoom(f, id, { name }))),
       field("Home Assistant area", h("span", { "data-key": "room.area" }, area), "Devices in this area can be placed in the room from the Devices tab."),
       size,
-      this.length("room.ceiling", "Ceiling height", room.ceiling_height, (v) => this.edit((f) => model.updateRoom(f, id, { ceiling_height: v })), {
+      this.length("room.ceiling", "Ceiling height", room.ceiling_height, (v) => this.hang((f) => model.updateRoom(f, id, { ceiling_height: v })), {
         unit: "m",
         min: LIMITS.ceiling[0],
         max: LIMITS.ceiling[1],
@@ -219,6 +278,7 @@ export class Inspector {
       }),
       this.readout("Floor area", formatArea(geo.polygonArea(room.polygon), this.view.units)),
       this.cornersSection(room),
+      this.view.scope.room ? null : this.actions(button("Show only this room", () => this.view.setScope({ floor: this.view.floorId, room: id }), "outline", { icon: "mdi:image-filter-center-focus" })),
       room.zones.length ? this.zonesSection(room) : null,
       this.actions(
         button("Duplicate", () => this.view.duplicateSelection(), "", { icon: "mdi:content-copy" }),
@@ -227,7 +287,7 @@ export class Inspector {
     ];
   }
 
-  // Adds a corner on the picked edge, or the longest one, and removes the picked corner.
+  // Tools that change the room's outline.
 
   cornersSection(room) {
     const active = this.view.activeHandle;
@@ -241,6 +301,8 @@ export class Inspector {
       h(
         "div",
         { class: "row" },
+        button("Add part", () => this.view.setTool("add"), "small", { icon: "mdi:vector-union", title: "Drag a rectangle to join it to the room (U)" }),
+        button("Cut part", () => this.view.setTool("cut"), "small", { icon: "mdi:vector-difference-ab", title: "Drag a rectangle to cut it out of the room (X)" }),
         button("Add corner", () => tools.addCorner(edge ?? model.longestEdge(room)), "small", {
           icon: "mdi:plus",
           "data-key": "room.add-corner",
@@ -256,7 +318,7 @@ export class Inspector {
       h(
         "p",
         { class: "help" },
-        "Drag a + on the plan to pull a new corner out of a wall, then drag corners to shape the room. ",
+        "Add or cut a part to make an L or a U. Double-click a wall for a new corner, then drag corners and walls. ",
         canRemove ? "" : `${why} `,
         "Hold Alt while dragging to move a wall without its neighbour.",
       ),
@@ -370,8 +432,10 @@ export class Inspector {
     return [
       this.text("item.name", "Name", item.name, (name) => name && patch({ name })),
       field("Kind", kindSelect),
+      kind?.shapes ? this.shapeField(item, kind, patch) : null,
       passive && !item.entity_id ? null : entity,
       this.readout("Location", room ? `${room.name}${zone ? `, ${zone.name}` : ""}` : "Outside every room"),
+      this.distanceSection(item),
       this.positionSection(item, room),
       this.sizeSection(item),
       item.strip ? this.stripSection(item, change) : null,
@@ -399,9 +463,44 @@ export class Inspector {
     ];
   }
 
+  // The outline of a kind that comes in several. The plan stores nothing for the default.
+
+  shapeField(item, kind, patch) {
+    const [normal] = kind.shapes;
+    const shapes = kind.shapes.map((value) => ({ value, text: SHAPES[value] || value }));
+    const set = (value) => patch({ shape: value === normal ? "" : value });
+    return field("Shape", select(shapes, item.shape || normal, set, { "data-key": "item.shape" }));
+  }
+
   notesField(item, patch) {
     const props = { class: "notes", rows: 2, "data-key": "item.notes", value: item.notes || "", onchange: (ev) => patch({ notes: ev.target.value }) };
     return field("Notes", h("textarea", props));
+  }
+
+  // The gaps and heights drawn around the item. Typing one moves the item.
+
+  distanceSection(item) {
+    const measured = this.view.measured();
+    if (!measured || measured.item.id !== item.id) return null;
+    const { gaps, heights } = measured;
+    const gap = (side, label) => {
+      const value = gaps[side]?.gap;
+      if (value === undefined) return this.readout(label, "No wall");
+      return this.length(`gap.${side}`, label, value, (v) => this.view.applyGap(side, v), { min: 0, max: LIMITS.coord[1] });
+    };
+    const height = (side, label, limits) => this.length(side === "floor" ? "item.z" : "gap.ceiling", label, heights[side], (v) => this.view.applyGap(side, v), limits);
+    return this.section(
+      "Distances",
+      h("div", { class: "pair measure gap" }, gap("left", "Left to wall"), gap("right", "Right to wall")),
+      h("div", { class: "pair measure gap" }, gap("back", "Back to wall"), gap("front", "Front to wall")),
+      h(
+        "div",
+        { class: "pair measure height" },
+        height("floor", "Above floor", { min: LIMITS.itemZ[0], max: LIMITS.itemZ[1] }),
+        height("ceiling", "Below ceiling", { min: 0, max: LIMITS.itemZ[1] }),
+      ),
+      h("p", { class: "help" }, "Left, right, back and front are the item's own sides, so they turn with it. Gaps run to the face of the wall."),
+    );
   }
 
   // X and Y count from the top-left corner of the item's room, so they read as distances along its walls.
@@ -410,19 +509,18 @@ export class Inspector {
     const id = item.id;
     const [x, y, z] = item.position;
     const box = room ? geo.bbox(room.polygon) : { x: 0, y: 0 };
-    const move = (axis, origin) => (v) => this.edit((f) => model.setItemPosition(f, id, axis === 0 ? [v + origin, null, null] : [null, v + origin, null]));
+    const move = (axis, origin) => (v) => this.hang((f) => model.setItemPosition(f, id, axis === 0 ? [v + origin, null, null] : [null, v + origin, null]));
     const coord = { min: LIMITS.coord[0], max: LIMITS.coord[1] };
     return this.section(
       room ? `Position, from the top-left corner of ${room.name || "the room"}` : "Position on the plan",
       h(
         "div",
-        { class: "triple" },
+        { class: item.path ? "triple" : "pair" },
         this.length("item.x", "Across (X)", x - box.x, move(0, box.x), coord),
         this.length("item.y", "Down (Y)", y - box.y, move(1, box.y), coord),
-        this.length("item.z", "Above floor", z, (v) => this.edit((f) => model.setItemPosition(f, id, [null, null, v])), {
-          min: LIMITS.itemZ[0],
-          max: LIMITS.itemZ[1],
-        }),
+        item.path
+          ? this.length("item.z", "Above floor", z, (v) => this.edit((f) => model.setItemPosition(f, id, [null, null, v])), { min: LIMITS.itemZ[0], max: LIMITS.itemZ[1] })
+          : null,
       ),
       item.path
         ? null
@@ -439,7 +537,7 @@ export class Inspector {
     const id = item.id;
     const [w, d, height] = item.size;
     const size = { min: LIMITS.itemSize[0], max: LIMITS.itemSize[1] };
-    const resize = (axis) => (v) => this.edit((f) => model.resizeItem(f, id, [0, 1, 2].map((n) => (n === axis ? v : null))));
+    const resize = (axis) => (v) => this.hang((f) => model.resizeItem(f, id, [0, 1, 2].map((n) => (n === axis ? v : null))));
     return this.section(
       "Size",
       h(
@@ -462,8 +560,8 @@ export class Inspector {
       h(
         "div",
         { class: "pair" },
-        this.length("item.ax", "X", item.position[0], (v) => this.edit((f) => model.setItemPosition(f, id, [v, null, null])), coord),
-        this.length("item.ay", "Y", item.position[1], (v) => this.edit((f) => model.setItemPosition(f, id, [null, v, null])), coord),
+        this.length("item.ax", "X", item.position[0], (v) => this.hang((f) => model.setItemPosition(f, id, [v, null, null])), coord),
+        this.length("item.ay", "Y", item.position[1], (v) => this.hang((f) => model.setItemPosition(f, id, [null, v, null])), coord),
       ),
     );
   }

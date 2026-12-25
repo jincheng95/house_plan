@@ -114,6 +114,7 @@ function normaliseItem(item, catalogue) {
         }
       : null,
     links_floor: item.links_floor ?? null,
+    shape: item.shape ?? "",
     model: item.model ?? "",
     notes: item.notes ?? "",
     locked: item.locked ?? false,

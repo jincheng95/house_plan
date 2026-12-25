@@ -5,6 +5,30 @@
 //   hp-still   animation off, with a still mark on what would move
 //   hp-paused  animation held while the drawing is out of sight
 
+// How each catalogue category looks: its colour and its fill pattern. The
+// pattern is a path on an 8 by 8 tile. Home Assistant's palette names the
+// colours, and a semantic variable stands in where a theme lacks one.
+
+export const CATEGORY_LOOKS = {
+  lighting: { color: "var(--amber-color, var(--warning-color))", pattern: "M2 2h.01M6 6h.01" },
+  control: { color: "var(--indigo-color, var(--primary-color))", pattern: "M0 4h8M4 0v8" },
+  sensor: { color: "var(--green-color, var(--success-color))", pattern: "M4 2v4M2 4h4" },
+  climate: { color: "var(--deep-orange-color, var(--error-color))", pattern: "M0 4Q2 1 4 4Q6 7 8 4" },
+  media: { color: "var(--purple-color, var(--accent-color))", pattern: "M2 0v8M6 0v8" },
+  appliance: { color: "var(--blue-grey-color, var(--secondary-text-color))", pattern: "M0 0L8 8M8 0L0 8" },
+  furniture: { color: "var(--brown-color, var(--secondary-text-color))", pattern: "M-2 2L2 -2M0 8L8 0M6 10L10 6" },
+  fixture: { color: "var(--cyan-color, var(--info-color))", pattern: "M0 2h8M0 6h8" },
+  structure: { color: "var(--grey-color, var(--secondary-text-color))", pattern: "M0 2h8M0 6h8M2 2v4M6 6v4M6 -2v4" },
+};
+
+// The classes that give a drawing its category's colours.
+
+export const categoryClass = (category) => (CATEGORY_LOOKS[category] ? `hp-cat hp-cat-${category}` : "");
+
+const CATEGORY_STYLES = Object.entries(CATEGORY_LOOKS)
+  .map(([name, look]) => `.hp-cat-${name} { --hp-cat: ${look.color}; }`)
+  .join("\n");
+
 export const RENDER_STYLES = `
 .hp-root {
   --hp-ink: var(--primary-text-color);
@@ -22,6 +46,28 @@ export const RENDER_STYLES = `
 }
 .hp-root.hp-live { --hp-floor: color-mix(in srgb, var(--primary-text-color) 9%, var(--card-background-color)); }
 .hp-root.hp-live.hp-dark { --hp-floor: color-mix(in srgb, var(--primary-text-color) 5%, var(--card-background-color)); }
+
+/* Categories */
+${CATEGORY_STYLES}
+.hp-cat {
+  --hp-line: color-mix(in srgb, var(--hp-cat) 45%, var(--primary-text-color));
+  --hp-t1: color-mix(in srgb, var(--hp-cat) 10%, var(--card-background-color));
+  --hp-t2: color-mix(in srgb, var(--hp-cat) 24%, var(--card-background-color));
+  --hp-t3: color-mix(in srgb, var(--hp-cat) 46%, var(--card-background-color));
+}
+.hp-tex { stroke: none; pointer-events: none; }
+.hp-tex-ink { fill: none; stroke: color-mix(in srgb, var(--hp-cat) 70%, var(--primary-text-color)); stroke-width: 1px; stroke-linecap: round; opacity: 0.4; }
+.hp-cat-lighting .hp-tex-ink { stroke-width: 1.8px; opacity: 0.6; }
+
+/* Scope */
+.hp-other-room { fill: none; stroke: var(--secondary-text-color); stroke-width: 1px; stroke-dasharray: 2 4; opacity: 0.6; vector-effect: non-scaling-stroke; }
+.hp-context, .hp-faded { pointer-events: none; }
+.hp-faded { opacity: 0.28; }
+.hp-tile { cursor: pointer; }
+.hp-tile * { cursor: pointer; }
+.hp-tile-area { fill: none; stroke: none; pointer-events: all; }
+.hp-tile:hover .hp-tile-area { stroke: var(--primary-color); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.hp-tile-name { font-weight: 500; }
 
 /* Plan */
 .hp-room { fill: var(--hp-floor); stroke: none; }

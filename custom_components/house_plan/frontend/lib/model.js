@@ -3,6 +3,7 @@
 // `validate.js` holds the limits and the checks.
 
 import * as geo from "./geometry.js";
+import { layerOf } from "./scope.js";
 import { LIMITS, OPENING_DEFAULTS, SETTINGS, clamp, polygonProblem } from "./validate.js";
 
 export { PlanStore } from "./history.js";
@@ -10,6 +11,7 @@ export { arrange, freeSpot, starter, starterCount } from "./layout.js";
 export { LIMITS, OPENING_DEFAULTS, SETTINGS, normalisePlan, polygonProblem, validatePlan } from "./validate.js";
 
 const MIN_OPENING = 200;
+const MIN_WINDOW = 100;
 const MIN_ROOM_SIDE = 10;
 const FLOOR_GAP = 300;
 const COPY_SHIFT = 300;
@@ -414,6 +416,30 @@ export function setRectSize(floor, roomId, width, depth) {
   return true;
 }
 
+// Joins a shape to a room (`add`) or cuts it out (`cut`). The answer is
+// `{ problem, lost }`: why the room was left as it was, or null, and the
+// openings removed because no wall is left under them.
+
+export function reshapeRoom(floor, roomId, shape, how) {
+  const room = findRoom(floor, roomId);
+  const refuse = (problem) => ({ problem, lost: [] });
+  if (!room) return refuse("Select a room first.");
+  const adding = how === "add";
+  const { outers, holes } = (adding ? geo.polygonUnion : geo.polygonDifference)(room.polygon, shape);
+  if (!outers.length) return refuse("That would remove the whole room.");
+  if (outers.length > 1) return refuse(adding ? "That rectangle does not touch the room. Draw it so that it overlaps." : "That would split the room in two. Draw the second part as its own room.");
+  if (holes.length) return refuse(adding ? "That would leave a hole in the room." : "A room cannot have a hole in the middle. Start the cut at a wall.");
+  const polygon = cleanPolygon(outers[0]);
+  const bad = polygonProblem(polygon);
+  if (bad) return refuse(`The room ${bad}.`);
+  const same = Math.abs(geo.polygonArea(polygon) - geo.polygonArea(room.polygon)) < 1;
+  if (same) return refuse(adding ? "That part is already in the room." : "That rectangle does not overlap the room.");
+  room.polygon = polygon;
+  const lost = floor.openings.filter((o) => !geo.openingRooms(floor, o).length);
+  floor.openings = floor.openings.filter((o) => !lost.includes(o));
+  return { problem: null, lost };
+}
+
 function dropLooseOpenings(floor) {
   floor.openings = floor.openings.filter((o) => geo.openingRooms(floor, o).length > 0);
 }
@@ -562,6 +588,28 @@ export function updateOpening(floor, openingId, patch) {
   return opening;
 }
 
+// Drags the lower (`sill`) or upper (`head`) edge of a window to height `z`.
+// The other edge stays.
+
+export function setWindowEdge(floor, openingId, edge, z, ceiling) {
+  const opening = findOpening(floor, openingId);
+  if (!opening) return;
+  const head = opening.sill + opening.height;
+  if (edge === "sill") {
+    opening.sill = Math.round(clamp(z, [0, Math.max(0, head - MIN_WINDOW)]));
+    opening.height = head - opening.sill;
+  } else {
+    opening.height = Math.round(clamp(z, [opening.sill + MIN_WINDOW, Math.max(ceiling, opening.sill + MIN_WINDOW)])) - opening.sill;
+  }
+}
+
+// Moves a whole window up or down between the floor and the ceiling.
+
+export function raiseWindow(floor, openingId, dz, ceiling) {
+  const opening = findOpening(floor, openingId);
+  if (opening?.kind === "window") opening.sill = Math.round(clamp(opening.sill + dz, [0, Math.max(0, ceiling - opening.height)]));
+}
+
 export function deleteOpening(floor, openingId) {
   floor.openings = floor.openings.filter((o) => o.id !== openingId);
 }
@@ -574,6 +622,18 @@ export function deleteOpening(floor, openingId) {
 export function mountZ(kind, height, ceiling) {
   if (kind?.mount === "ceiling") return Math.max(0, ceiling - height);
   return kind?.z ?? 0;
+}
+
+// Runs `change` and leaves every ceiling item as far below its room's ceiling
+// as it was before, whether the item moved or the ceiling did. `kindOf` maps
+// a kind's id to its catalogue entry.
+
+export function keepHung(plan, floor, kindOf, change) {
+  const gapOf = (item) => ceilingAt(plan, floor, item.position) - item.position[2] - item.size[2];
+  const hung = floor.items.filter((i) => !i.path && layerOf(kindOf(i.kind)) === "ceiling").map((item) => [item, gapOf(item)]);
+  const out = change();
+  for (const [item, gap] of hung) item.position[2] += Math.round(gapOf(item) - gap);
+  return out;
 }
 
 const DEFAULT_STRIP = { led_count: 60, reversed: false, segments: [] };
@@ -597,6 +657,7 @@ export function addItem(plan, floorId, kind, at, props = {}) {
     path: null,
     strip: null,
     links_floor: null,
+    shape: props.shape || "",
     model: props.model || "",
     notes: "",
     locked: false,
@@ -642,6 +703,18 @@ export function resizeItem(floor, itemId, size) {
   if (item) item.size = [0, 1, 2].map((i) => clamp(Math.round(size[i] ?? item.size[i]), LIMITS.itemSize));
 }
 
+// Moves the item so that the gap on one side equals `value`. `gap` is that
+// side's entry from `clearances`.
+
+export function setGap(floor, itemId, gap, value) {
+  const item = findItem(floor, itemId);
+  if (!item || !gap) return false;
+  const away = geo.rotate(geo.SIDES[gap.side], item.rotation || 0);
+  const by = geo.scale(away, gap.gap - value);
+  setItemPosition(floor, itemId, [item.position[0] + by[0], item.position[1] + by[1], null]);
+  return true;
+}
+
 export function updateItem(floor, itemId, patch) {
   const item = findItem(floor, itemId);
   if (item) Object.assign(item, patch);
@@ -655,6 +728,7 @@ export function setItemKind(plan, floor, itemId, kind) {
   if (!item) return;
   const wasLinear = Boolean(item.path);
   item.kind = kind.id;
+  if (!(kind.shapes || []).includes(item.shape)) item.shape = "";
   item.size = [...kind.size];
   item.light = kind.light ? { ...kind.light } : null;
   item.position[2] = Math.round(mountZ(kind, kind.size[2], ceilingAt(plan, floor, item.position)));

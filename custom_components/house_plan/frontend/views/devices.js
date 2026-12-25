@@ -3,46 +3,10 @@
 // or remove it.
 
 import { button, debounce, h, icon, option, replace, select } from "../lib/dom.js";
+import { NO_AREA, deviceProps, domainIcon, placedItem, readDevices } from "../lib/devices.js";
 import * as geo from "../lib/geometry.js";
 import * as model from "../lib/model.js";
 import { loadPref, savePref } from "../lib/prefs.js";
-
-// The entity that stands for a device is the first of its entities in this order.
-
-const DOMAINS = [
-  "light",
-  "climate",
-  "media_player",
-  "cover",
-  "fan",
-  "vacuum",
-  "camera",
-  "water_heater",
-  "humidifier",
-  "lock",
-  "switch",
-  "binary_sensor",
-  "sensor",
-  "event",
-  "button",
-  "remote",
-  "device_tracker",
-  "update",
-];
-
-const DOMAIN_ICONS = {
-  light: "mdi:lightbulb-outline",
-  climate: "mdi:thermostat",
-  media_player: "mdi:television",
-  cover: "mdi:blinds",
-  fan: "mdi:fan",
-  lock: "mdi:lock-outline",
-  vacuum: "mdi:robot-vacuum",
-  camera: "mdi:cctv",
-  switch: "mdi:light-switch",
-  binary_sensor: "mdi:motion-sensor",
-  sensor: "mdi:gauge",
-};
 
 const FILTERS = [
   { id: "all", text: "All" },
@@ -50,16 +14,12 @@ const FILTERS = [
   { id: "placed", text: "Placed" },
 ];
 
-const NO_AREA = "";
-
 export default class DevicesView {
   constructor(ctx) {
     this.ctx = ctx;
     this.filter = loadPref("devices.filter", "all");
     this.domain = "";
     this.query = "";
-    this.suggested = {};
-    this.choices = {};
     this.listEl = h("div", { class: "device-list" });
     this.barEl = h("div", { class: "card filter-bar" });
     this.el = h("div", { class: "page" }, this.barEl, this.listEl);
@@ -84,67 +44,26 @@ export default class DevicesView {
     this.askKinds();
   }
 
-  // One row per device that has an entity worth drawing.
-
   readDevices() {
-    const hass = this.ctx.hass();
-    const byDevice = new Map();
-    for (const entity of Object.values(hass.entities || {})) {
-      if (!entity.device_id || entity.hidden || entity.entity_category) continue;
-      if (Array.isArray(hass.states?.[entity.entity_id]?.attributes?.entity_id)) continue; // a group stands for other devices
-      if (!byDevice.has(entity.device_id)) byDevice.set(entity.device_id, []);
-      byDevice.get(entity.device_id).push(entity);
-    }
-    const rank = (entity) => {
-      const at = DOMAINS.indexOf(entity.entity_id.split(".")[0]);
-      return at < 0 ? DOMAINS.length : at;
-    };
-    const rows = [];
-    for (const device of Object.values(hass.devices || {})) {
-      if (device.disabled_by || device.entry_type === "service") continue;
-      const entities = (byDevice.get(device.id) || []).sort((a, b) => rank(a) - rank(b) || a.entity_id.localeCompare(b.entity_id));
-      const main = entities[0];
-      if (!main || rank(main) >= DOMAINS.length) continue;
-      const state = hass.states?.[main.entity_id];
-      rows.push({
-        id: device.id,
-        name: device.name_by_user || device.name || state?.attributes?.friendly_name || main.entity_id,
-        entity: main.entity_id,
-        entities: entities.map((e) => e.entity_id),
-        domain: main.entity_id.split(".")[0],
-        area: main.area_id || device.area_id || NO_AREA,
-      });
-    }
-    return rows.sort((a, b) => a.name.localeCompare(b.name));
+    return readDevices(this.ctx.hass());
   }
 
   // Asks the integration which kinds suit each device.
 
   async askKinds() {
-    const ids = this.rows.map((r) => r.entity).filter((id) => !(id in this.suggested));
-    if (!ids.length) return;
     try {
-      Object.assign(this.suggested, await this.ctx.api.suggest(ids));
-      this.renderList();
+      if (await this.ctx.kinds.ask(this.rows)) this.renderList();
     } catch (err) {
       this.ctx.toast(`Kinds could not be suggested: ${this.ctx.errorText(err)}`);
     }
   }
 
   kindFor(row) {
-    const byId = this.ctx.catalogue().byId;
-    const ids = [this.choices[row.id], ...(this.suggested[row.entity] || [])].filter((id) => id && byId[id]);
-    return byId[ids[0]] || null;
+    return this.ctx.kinds.kindFor(row);
   }
 
-  // `{ item, floor }` for a device that is on the plan.
-
   placedItem(row) {
-    for (const floor of this.ctx.store.plan.floors) {
-      const item = floor.items.find((i) => i.device_id === row.id || (i.entity_id && row.entities.includes(i.entity_id)));
-      if (item) return { item, floor };
-    }
-    return null;
+    return placedItem(this.ctx.store.plan, row);
   }
 
   // `{ room, floor }` for the room linked to an area.
@@ -252,9 +171,9 @@ export default class DevicesView {
   deviceRow(row, linked, loose) {
     const catalogue = this.ctx.catalogue();
     const kind = row.placed ? catalogue.byId[row.placed.item.kind] : this.kindFor(row);
-    const pending = !row.placed && !(row.entity in this.suggested);
+    const pending = !row.placed && this.ctx.kinds.pending(row);
     const choose = (ev) => {
-      this.choices[row.id] = ev.target.value;
+      this.ctx.kinds.choose(row, ev.target.value);
       this.renderList();
     };
     const kindControl = row.placed
@@ -269,7 +188,7 @@ export default class DevicesView {
     return h(
       "li",
       { class: "device-row" },
-      h("span", { class: "icon-box" }, icon(DOMAIN_ICONS[row.domain] || "mdi:devices")),
+      h("span", { class: "icon-box" }, icon(domainIcon(row.domain))),
       h("div", { class: "grow device-name" }, h("span", { class: "name" }, row.name), h("span", { class: "sub" }, row.entity)),
       kindControl,
       h("div", { class: "row device-actions" }, row.placed ? this.placedActions(row) : this.unplacedActions(row, linked, kind, loose, blocked)),
@@ -328,11 +247,12 @@ export default class DevicesView {
     const floor = model.findFloor(plan, linked.floor.id);
     const room = model.findRoom(floor, linked.room.id);
     const ceiling = room.ceiling_height ?? floor.ceiling_height;
-    const spots = model.arrange(floor, room, kinds, { wallThickness: plan.settings.wall_thickness, ceiling });
+    const props = rows.map((row, n) => deviceProps(row, kinds[n], this.ctx.catalogue()));
+    const sized = kinds.map((kind, n) => ({ ...kind, size: props[n].size || kind.size }));
+    const spots = model.arrange(floor, room, sized, { wallThickness: plan.settings.wall_thickness, ceiling });
     return rows.map((row, n) => {
       const path = spots[n].path?.map((p) => [p[0], p[1], kinds[n].z ?? 0]);
-      const props = { name: row.name, entity_id: row.entity, device_id: row.id, rotation: spots[n].rotation, path };
-      return model.addItem(plan, floor.id, kinds[n], spots[n].position, props);
+      return model.addItem(plan, floor.id, kinds[n], spots[n].position, { ...props[n], rotation: spots[n].rotation, path });
     });
   }
 

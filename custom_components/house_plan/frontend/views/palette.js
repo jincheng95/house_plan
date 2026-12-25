@@ -1,8 +1,14 @@
 // The item palette: every catalogue kind, grouped by category, with a search
 // box. Click a kind and then the plan, or drag a kind onto the plan.
+//
+// With one room in scope the list opens on the devices of the room's Home
+// Assistant area that are not on the plan yet, and the categories fold away.
 
-import { h, replace } from "../lib/dom.js";
-import { rootClass } from "../lib/render2d.js";
+import { button, h, icon, replace } from "../lib/dom.js";
+import { deviceProps, domainIcon, waitingInArea } from "../lib/devices.js";
+import * as model from "../lib/model.js";
+import { addTexture, makeContext, rootClass } from "../lib/render2d.js";
+import { CATEGORY_LOOKS, categoryClass } from "../lib/render_styles.js";
 import { itemState } from "../lib/state.js";
 import { s } from "../lib/svg.js";
 import { symbolFor } from "../symbols/index.js";
@@ -60,6 +66,11 @@ export class Palette {
   constructor(view) {
     this.view = view;
     this.query = "";
+    this.openGroups = new Set();
+
+    // A device whose kind is unknown waits here until the user picks a tile for it.
+
+    this.waiting = null;
     this.drawn = new Map();
     this.listEl = h("div", { class: "palette-list" });
     this.searchEl = h("input", {
@@ -83,6 +94,7 @@ export class Palette {
 
   reset() {
     this.query = "";
+    this.waiting = null;
     this.searchEl.value = "";
   }
 
@@ -113,8 +125,13 @@ export class Palette {
     const attrs = { class: `${rootClass({ dark })} tile-symbol`, viewBox: `${-side / 2} ${-side / 2} ${side} ${side}`, "aria-hidden": "true" };
     const picture = s("svg", attrs);
     try {
-      const env = { scale: TILE_PIXELS / side, live: false, selected: false, catalogue: this.view.catalogue, rotation: 0 };
-      picture.append(symbolFor(kind.id, this.view.catalogue).top(item, itemState(item, null, false), env));
+      const scale = TILE_PIXELS / side;
+      const env = { scale, live: false, selected: false, catalogue: this.view.catalogue, rotation: 0 };
+      const symbol = symbolFor(kind.id, this.view.catalogue).thumb(item, itemState(item, null, false), env);
+      const ctx = makeContext(this.view.plan, { catalogue: this.view.catalogue, scale });
+      const dressed = s("g", { class: categoryClass(kind.category) }, symbol);
+      addTexture(ctx, dressed, kind.category, scale);
+      picture.append(ctx.defs, dressed);
     } catch (err) {
       console.error("house-plan: the symbol could not be drawn", kind.id, err);
     }
@@ -135,48 +152,153 @@ export class Palette {
     const props = {
       class: "tile",
       type: "button",
+      "data-key": `kind:${kind.id}`,
       "aria-pressed": String(armed),
       "aria-label": kind.label,
       title: `${kind.label}, ${size}`,
       onpointerdown: (ev) => this.press(ev, kind),
-      onclick: () => view.arm(armed ? null : kind),
+      onclick: () => view.arm(armed && !this.waiting ? null : kind, this.waiting),
     };
     return h("button", props, this.drawing(kind), h("span", { class: "tile-name" }, kind.label));
+  }
+
+  // --- Devices of the room ---
+
+  // The room in scope, or null.
+
+  get room() {
+    const { floor, scope } = this.view;
+    return scope.room ? model.findRoom(floor, scope.room) : null;
+  }
+
+  areaSection(room, words) {
+    const ctx = this.view.ctx;
+    if (!room.area_id) {
+      const link = button("Link the room", () => this.view.editRoom(), "small outline", { icon: "mdi:link-variant" });
+      return h("section", { class: "area-list" }, h("p", { class: "muted" }, `${room.name || "This room"} is not linked to a Home Assistant area. Link it to see its devices here.`), link);
+    }
+    const all = waitingInArea(ctx.hass(), this.view.plan, room.area_id);
+    const rows = all.filter((row) => words.every((w) => `${row.name} ${row.entity}`.toLowerCase().includes(w)));
+    this.askKinds(all);
+    const none = all.length ? "No device in this area matches." : "Every device in this area is on the plan.";
+    return h(
+      "section",
+      { class: "area-list", "aria-label": "In this area" },
+      h("h3", { class: "group-title" }, `In this area (${all.length})`),
+      rows.length ? h("ul", { class: "list" }, rows.map((row) => h("li", null, this.deviceRow(row)))) : h("p", { class: "muted" }, none),
+    );
+  }
+
+  // Draws the list again when suggested kinds arrive.
+
+  async askKinds(rows) {
+    const ctx = this.view.ctx;
+    try {
+      if ((await ctx.kinds.ask(rows)) && this.listEl.isConnected) this.renderList();
+    } catch (err) {
+      ctx.toast(`Kinds could not be suggested: ${ctx.errorText(err)}`);
+    }
+  }
+
+  deviceRow(row) {
+    const view = this.view;
+    const kind = view.ctx.kinds.kindFor(row);
+    const link = deviceProps(row, kind, view.catalogue);
+    const chosen = (view.armedLink || this.waiting)?.entity_id === row.entity;
+    const pick = () => {
+      if (chosen) return this.drop();
+      this.waiting = kind ? null : link;
+      if (kind) return view.arm(kind, link);
+      view.arm(null);
+      return view.ctx.toast(`Pick a shape for ${row.name} from the list below.`);
+    };
+    const note = kind ? kind.label : view.ctx.kinds.pending(row) ? "Finding a shape…" : "Pick a shape";
+    const props = {
+      class: "list-item device-pick",
+      type: "button",
+      "data-key": `device:${row.id}`,
+      "aria-pressed": String(chosen),
+      title: row.entity,
+      onpointerdown: (ev) => kind && this.press(ev, kind, link),
+      onclick: pick,
+    };
+    const drawing = kind ? this.drawing(kind) : h("span", { class: "icon-box" }, icon(domainIcon(row.domain)));
+    return h("button", props, drawing, h("span", { class: "grow device-name" }, h("span", { class: "name" }, row.name), h("span", { class: "sub" }, note)));
+  }
+
+  drop() {
+    this.waiting = null;
+    this.view.arm(null);
+  }
+
+  // --- The catalogue ---
+
+  // The category's colour and pattern, which its items carry on the plan.
+
+  swatch(category) {
+    const id = `swatch-${category.id}`;
+    const pattern = s("pattern", { id, patternUnits: "userSpaceOnUse", width: 8, height: 8 }, s("path", { d: CATEGORY_LOOKS[category.id].pattern, class: "hp-tex-ink" }));
+    const box = { x: 0.75, y: 0.75, width: 18.5, height: 18.5, rx: 4 };
+    return s(
+      "svg",
+      { class: `swatch ${categoryClass(category.id)}`, viewBox: "0 0 20 20", "aria-hidden": "true" },
+      s("defs", null, pattern),
+      s("rect", { ...box, class: "swatch-fill" }),
+      s("rect", { ...box, class: "hp-tex", fill: `url(#${id})` }),
+    );
+  }
+
+  group(category, folded, searching) {
+    const head = [CATEGORY_LOOKS[category.id] ? this.swatch(category) : null, category.label];
+    const tiles = h("div", { class: "palette-tiles" }, category.kinds.map((k) => this.tile(k)));
+    if (!folded) return h("section", { class: "palette-group" }, h("h3", { class: "group-title with-swatch" }, head), tiles);
+    const open = searching || Boolean(this.waiting) || this.openGroups.has(category.id);
+    const toggle = (ev) => {
+      if (searching || this.waiting) return;
+      this.openGroups[ev.target.open ? "add" : "delete"](category.id);
+    };
+    const summary = h("summary", { class: "group-title with-swatch", "data-key": `group:${category.id}` }, head, h("span", { class: "group-count" }, String(category.kinds.length)));
+    return h("details", { class: "palette-group folded", open, ontoggle: toggle }, summary, tiles);
   }
 
   // Strips are drawn with their own tool, so they have no tile here.
 
   renderList() {
+    const active = this.listEl.getRootNode().activeElement;
+    const key = active && this.listEl.contains(active) ? active.getAttribute("data-key") : null;
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const room = this.room;
     const groups = this.view.catalogue.categories
       .map((c) => ({ ...c, kinds: c.kinds.filter((k) => !k.linear && this.matches(k, c, words)) }))
       .filter((c) => c.kinds.length);
-    const tiles = (c) => h("div", { class: "palette-tiles" }, c.kinds.map((k) => this.tile(k)));
-    const group = (c) => h("section", { class: "palette-group" }, h("h3", { class: "group-title" }, c.label), tiles(c));
     replace(
       this.listEl,
+      room ? this.areaSection(room, words) : null,
+      room ? h("h3", { class: "group-title" }, "Everything else") : null,
       groups.length ? null : h("p", { class: "muted" }, "Nothing matches. Try another word, or use Furniture or Appliance as a stand-in."),
-      groups.map(group),
+      groups.map((c) => this.group(c, Boolean(room), words.length > 0)),
     );
+    if (key) this.listEl.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
   }
 
   // A mouse or pen press that leaves the tile becomes a drag onto the plan.
   // Touch keeps to tapping, so the list still scrolls under a finger.
 
-  press(ev, kind) {
+  press(ev, kind, link = this.waiting) {
     if (ev.pointerType === "touch" || ev.button !== 0) return;
     const view = this.view;
     const start = [ev.clientX, ev.clientY];
-    const svg = view.canvas.el;
     const over = (e) => {
-      const rect = svg.getBoundingClientRect();
+      const rect = view.drawingEl.getBoundingClientRect();
       return e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
     };
     let dragging = false;
     const move = (e) => {
       if (!dragging && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < DRAG_START) return;
+      if (!dragging) view.routeFor(kind);
       dragging = true;
-      view.draft = over(e) ? { kind: "ghost", hover: true, ...view.interaction.itemSpot(e, kind) } : null;
+      if (over(e)) view.surface.preview(e, kind, link);
+      else view.draft = null;
       view.drawOverlay();
     };
     const up = (e) => {
@@ -190,7 +312,7 @@ export class Palette {
       window.addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
       view.draft = null;
-      if (over(e)) view.interaction.place(kind, e);
+      if (over(e)) view.surface.place(kind, e, link);
       else view.drawOverlay();
     };
     window.addEventListener("pointermove", move);

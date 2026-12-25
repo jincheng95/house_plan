@@ -1,15 +1,21 @@
 // Top view of one floor as an SVG group in plan millimetres. The caller owns
 // the <svg> and its viewBox, and adds RENDER_STYLES to its stylesheet.
 //
-// Layers, bottom to top: room floors, zones, light pools, walls, openings,
-// items, dimensions, labels. Each item is one group in the items layer and
-// each light one group in the pools layer, so `updateItems` can swap them.
+// Layers, bottom to top: outlines of rooms out of scope, room floors, zones,
+// light pools, walls, openings, items, dimensions, labels. Each item is one
+// group in the items layer and each light one group in the pools layer, so
+// `updateItems` can swap them.
+//
+// Scope comes in as options. `room` draws one room, `context` adds the other
+// rooms as faint outlines, and `layer: "ceiling"` fades what stands on the floor.
 
 import { s, g, num, polyPath, uid } from "./svg.js";
-import { add, sub, scale as mul, cross, deriveWalls, pointInPolygon, centroid, bbox, polygonArea, openingRooms, roomAt, nearestWall } from "./geometry.js";
+import { add, sub, scale as mul, cross, deriveWalls, pointInPolygon, centroid, bbox, polygonArea, openingRooms, roomAt, nearestWall, itemOver } from "./geometry.js";
 import { formatLength, formatArea } from "./units.js";
 import { itemState, normalise, describe } from "./state.js";
 import { lightPool, slicePath } from "./light.js";
+import { CATEGORY_LOOKS, categoryClass } from "./render_styles.js";
+import { floorsFromTop, layerOf } from "./scope.js";
 import { symbolFor } from "../symbols/index.js";
 
 export { RENDER_STYLES } from "./render_styles.js";
@@ -56,7 +62,7 @@ export function makeContext(plan, opts = {}, defs = null) {
     units: opts.units || "metric",
     thickness: (plan.settings && plan.settings.wall_thickness) || 115,
     shared: new Map(),
-    kindLabels: null,
+    kinds: null,
   };
   for (const node of ctx.defs.children) {
     const key = node.getAttribute("data-key");
@@ -95,11 +101,14 @@ export function pruneDefs(ctx, nodes) {
   }
 }
 
-// The catalogue's name for a kind, for an item that has no name of its own.
-function kindLabel(ctx, kindId) {
-  if (!ctx.kindLabels) ctx.kindLabels = new Map((ctx.catalogue.kinds || []).map((k) => [k.id, k.label]));
-  return ctx.kindLabels.get(kindId) || "Item";
+// The catalogue's entry for a kind, or null.
+export function kindOf(ctx, kindId) {
+  if (!ctx.kinds) ctx.kinds = new Map((ctx.catalogue.kinds || []).map((k) => [k.id, k]));
+  return ctx.kinds.get(kindId) || null;
 }
+
+// The catalogue's name for a kind, for an item that has no name of its own.
+const kindLabel = (ctx, kindId) => kindOf(ctx, kindId)?.label || "Item";
 
 function ceilingOf(ctx, floor, room) {
   return (room && room.ceiling_height) || floor.ceiling_height || (ctx.plan.settings && ctx.plan.settings.ceiling_height) || 2440;
@@ -115,6 +124,11 @@ function inScope(floor, roomId, pt) {
   return Boolean(room) && pointInPolygon(pt, room.polygon);
 }
 
+// A selected item is drawn even outside the room, so a drag never hides it.
+function itemShown(ctx, floor, item) {
+  return ctx.selection.has(item.id) || inScope(floor, ctx.opts.room, [item.position[0], item.position[1]]);
+}
+
 // The plan-space box a floor, or one of its rooms, takes up. With
 // `opts.dimensions` it leaves room for the wall lengths written outside the
 // walls at `opts.scale` pixels per millimetre.
@@ -128,7 +142,47 @@ export function floorBounds(plan, floor, roomId = null, opts = {}) {
   return { x: box.x - pad, y: box.y - pad, w: box.w + pad * 2, h: box.h + pad * 2 };
 }
 
+// --- Categories ---
+
+const TEXTURE_TILE = 8;
+const TEXTURE_MIN_PX = 18;
+const SHAPE_ATTRS = ["d", "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "points", "transform"];
+
+// A category's fill pattern at a fixed size on screen.
+function textureFill(ctx, category, scale) {
+  const look = CATEGORY_LOOKS[category];
+  const build = (id) =>
+    s(
+      "pattern",
+      { id, class: `hp-tex-tile ${categoryClass(category)}`, patternUnits: "userSpaceOnUse", width: TEXTURE_TILE, height: TEXTURE_TILE, patternTransform: `scale(${1 / scale})` },
+      s("path", { d: look.pattern, class: "hp-tex-ink" }),
+    );
+  return shared(ctx, `tex|${category}|${num(scale * 1000)}`, "tex", build);
+}
+
+// Lays the category's pattern over each body shape of a symbol. The symbol
+// itself is left as drawn.
+export function addTexture(ctx, node, category, scale) {
+  if (!CATEGORY_LOOKS[category]) return;
+  for (const child of [...node.children]) {
+    const names = (child.getAttribute("class") || "").split(" ");
+    if (child.tagName === "g") addTexture(ctx, child, category, scale);
+    else if (names.includes("hp-b")) {
+      const attrs = Object.fromEntries(SHAPE_ATTRS.map((name) => [name, child.getAttribute(name)]));
+      const pair = g();
+      child.replaceWith(pair);
+      pair.append(child, s(child.tagName, { ...attrs, class: "hp-tex", fill: textureFill(ctx, category, scale) }));
+    }
+  }
+}
+
 // --- Rooms and zones ---
+
+// The outlines of the rooms out of scope. They carry no id, so they cannot be picked.
+function contextLayer(ctx, floor) {
+  const others = floor.rooms.filter((r) => r.id !== ctx.opts.room);
+  return g("hp-context", others.map((r) => s("path", { d: polyPath(r.polygon), class: "hp-other-room" })));
+}
 
 export function roomsLayer(ctx, floor) {
   const layer = g("hp-rooms");
@@ -298,7 +352,7 @@ export function poolsLayer(ctx, floor) {
   const layer = g("hp-pools");
   if (ctx.fast) return layer;
   for (const item of floor.items || []) {
-    if (item.light && inScope(floor, ctx.opts.room, [item.position[0], item.position[1]])) layer.append(poolFor(ctx, floor, item));
+    if (item.light && itemShown(ctx, floor, item)) layer.append(poolFor(ctx, floor, item));
   }
   return layer;
 }
@@ -468,10 +522,13 @@ export function itemAttrs(ctx, item, state) {
 export function drawItem(ctx, item) {
   const state = itemState(item, ctx.states, ctx.live);
   const selected = ctx.selection.has(item.id);
-  const attrs = itemAttrs(ctx, item, state);
+  const kind = kindOf(ctx, item.kind);
+  const faded = ctx.opts.layer === "ceiling" && layerOf(kind) !== "ceiling";
+  const attrs = faded ? { "data-faded": item.id } : itemAttrs(ctx, item, state);
+  const look = `${categoryClass(kind?.category)}${faded ? " hp-faded" : ""}`;
 
   if (item.path && item.path.length > 1) {
-    const cls = `hp-item hp-sym${state.available ? "" : " hp-unavail"}${selected ? " hp-picked" : ""}`;
+    const cls = `hp-item ${look} hp-sym${state.available ? "" : " hp-unavail"}${selected ? " hp-picked" : ""}`;
     return g({ ...attrs, class: cls }, stripNode(ctx, item));
   }
 
@@ -479,26 +536,31 @@ export function drawItem(ctx, item) {
   const boost = Math.min(MAX_BOOST, Math.max(1, MIN_ITEM_PX / (Math.max(w, d) * ctx.scale)));
   const env = { scale: ctx.scale * boost, live: ctx.live, selected, catalogue: ctx.catalogue, rotation: item.rotation || 0 };
   const drawing = symbolFor(item.kind, ctx.catalogue).top(item, state, env);
+  if (boost === 1 && Math.min(w, d) * ctx.scale >= TEXTURE_MIN_PX) addTexture(ctx, drawing, kind?.category, ctx.scale);
   const turn = item.rotation ? ` rotate(${num(item.rotation)})` : "";
   return g(
-    { ...attrs, class: "hp-item", transform: `translate(${num(item.position[0])} ${num(item.position[1])})${turn}` },
+    { ...attrs, class: `hp-item ${look}`, transform: `translate(${num(item.position[0])} ${num(item.position[1])})${turn}` },
     boost > 1 ? g({ transform: `scale(${num(boost)})` }, drawing) : drawing,
     selected ? s("rect", { x: -w / 2 - 40, y: -d / 2 - 40, width: w + 80, height: d + 80, rx: 30, class: "hp-sel" }) : null,
   );
 }
 
-// Lowest first, so what stands tallest is drawn last and stays in sight.
+// Lowest first, so what stands tallest is drawn last and stays in sight. An
+// item set into another one, such as a sink in a vanity, comes after it.
 export function sortItems(items) {
+  const base = (item) => item.position[2] || 0;
+  const top = (item) => base(item) + (item.size[2] || 0);
+  const holds = (other, item) => other !== item && !other.path && !item.path && base(item) > base(other) && base(item) < top(other) && itemOver(item, other);
   return items
-    .map((item, index) => ({ item, index, top: (item.position[2] || 0) + (item.size[2] || 0) }))
-    .sort((a, b) => a.top - b.top || a.index - b.index)
+    .map((item, index) => ({ item, index, base: base(item), top: Math.max(top(item), ...items.filter((other) => holds(other, item)).map(top)) }))
+    .sort((a, b) => a.top - b.top || a.base - b.base || a.index - b.index)
     .map(({ item }) => item);
 }
 
 function itemsLayer(ctx, floor) {
   const layer = g("hp-items");
   for (const item of sortItems(floor.items || [])) {
-    if (inScope(floor, ctx.opts.room, [item.position[0], item.position[1]])) layer.append(drawItem(ctx, item));
+    if (itemShown(ctx, floor, item)) layer.append(drawItem(ctx, item));
   }
   return layer;
 }
@@ -682,9 +744,54 @@ export function drawFloor(plan, floor, opts = {}) {
   const ctx = makeContext(plan, opts);
   const walls = wallsFor(ctx, floor);
   const root = g({ class: rootClass(opts), "data-floor": floor.id, role: "group", "aria-label": floorSummary(plan, floor, opts) }, ctx.defs);
+  if (opts.room && opts.context) root.append(contextLayer(ctx, floor));
   root.append(roomsLayer(ctx, floor), zonesLayer(ctx, floor), poolsLayer(ctx, floor), wallsLayer(ctx, walls), openingsLayer(ctx, floor, walls), itemsLayer(ctx, floor));
   if (opts.dimensions) root.append(dimensionsLayer(ctx, floor, walls));
   root.append(opts.labels === false ? g("hp-labels") : labelsLayer(ctx, floor));
+  return root;
+}
+
+// --- The whole house, floor beside floor ---
+
+const TILE_GAP = 1200;
+const TILE_HEAD_PX = 30;
+
+// Where each floor goes when all are shown: `[{ floor, x, y, box }]`, top
+// floor first. `box` is the floor's own box and `x`, `y` move it into place.
+// `down` stacks the floors under each other for a tall view.
+export function tileFloors(plan, opts = {}) {
+  const head = TILE_HEAD_PX / (opts.scale || DEFAULT_SCALE);
+  let at = 0;
+  return floorsFromTop(plan).map((floor) => {
+    const box = floorBounds(plan, floor, null, opts);
+    const tile = opts.down ? { floor, box, x: -box.x, y: at + head - box.y } : { floor, box, x: at - box.x, y: head - box.y };
+    at += opts.down ? box.h + head + TILE_GAP / 2 : box.w + TILE_GAP;
+    return tile;
+  });
+}
+
+// The box that holds every tile and its name.
+export function houseBounds(plan, opts = {}) {
+  const corners = tileFloors(plan, opts).flatMap(({ x, y, box }) => [[x + box.x, 0], [x + box.x + box.w, y + box.y + box.h]]);
+  return corners.length ? bbox(corners) : { x: 0, y: 0, w: 4000, h: 3000 };
+}
+
+// Every floor in one group. Each tile carries `data-tile` with its floor's id
+// and holds a drawing that `updateItems` takes.
+export function drawHouse(plan, opts = {}) {
+  const px = 1 / (opts.scale || DEFAULT_SCALE);
+  const root = g({ class: `${rootClass(opts)} hp-house`, role: "group", "aria-label": `House, ${count(plan.floors.length, "floor")}` });
+  for (const { floor, x, y, box } of tileFloors(plan, opts)) {
+    root.append(
+      g(
+        { class: "hp-tile", "data-tile": floor.id, transform: `translate(${num(x)} ${num(y)})` },
+        s("title", null, `Show ${floor.name || "this floor"}`),
+        s("rect", { x: box.x, y: box.y - TILE_HEAD_PX * px, width: box.w, height: box.h + TILE_HEAD_PX * px, class: "hp-tile-area" }),
+        drawFloor(plan, floor, { ...opts, room: null }),
+        s("text", { x: box.x + box.w / 2, y: box.y - (TILE_HEAD_PX / 2) * px, "font-size": 14 * px, class: "hp-t hp-tile-name" }, floor.name || "Floor"),
+      ),
+    );
+  }
   return root;
 }
 
@@ -725,10 +832,9 @@ export function updateItems(group, plan, floor, ids, opts = {}) {
   const openings = new Map((floor.openings || []).filter((o) => wanted.has(o.id)).map((o) => [o.id, o]));
   let complete = true;
 
-  const drawn = swapChildren(layers.items, "data-id", new Set(items.keys()), (id) => drawItem(ctx, items.get(id)));
-  for (const item of items.values()) {
-    if (!drawn.has(item.id) && inScope(floor, opts.room, [item.position[0], item.position[1]])) complete = false;
-  }
+  const swap = (attr) => swapChildren(layers.items, attr, new Set(items.keys()), (id) => drawItem(ctx, items.get(id)));
+  const drawn = new Set([...swap("data-id"), ...swap("data-faded")]);
+  for (const item of items.values()) if (!drawn.has(item.id) && itemShown(ctx, floor, item)) complete = false;
   if (!ctx.fast) swapChildren(layers.pools, "data-light", new Set(items.keys()), (id) => (items.get(id).light ? poolFor(ctx, floor, items.get(id)) : null));
   if (openings.size) {
     const walls = wallsFor(ctx, floor);

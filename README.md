@@ -21,19 +21,35 @@ A **House Plan** entry appears in the sidebar for admin users.
 
 1. Open **House Plan**. On an empty plan, choose **Start from my Home Assistant areas**. You get one floor per Home Assistant floor and one rectangle per area.
 2. Drag rooms into place. Drag a wall or a corner to reshape a room. Corners and walls snap to each other and to the grid; hold Alt to turn snapping off.
+   - For an L or a U, select the room and drag a rectangle with **Cut part** or **Add part**. Hold Shift to swap the two.
+   - **Outline** draws a room corner by corner. Double-click a wall to add a corner to a room.
 3. Select a room and type its exact width and depth in the inspector. Lengths follow your unit system (metres, or feet and inches).
 4. Add doors and windows with the Door and Window tools by clicking a wall.
-5. On the **Devices** tab, choose **Place all in this room** for each area, then drag each device to where it really is.
-6. Add furniture from the Item palette. Set the height off the floor in the inspector.
+5. Pick one floor and one room above the plan, then choose **Add devices**. The list opens on the devices of the room's Home Assistant area that are not on the plan yet. The **Devices** tab can place a whole room at once.
+   - Select an item to see its gap to each wall. Click a gap, type a length, and the item moves to match.
+6. Add furniture and fixtures from the Item palette. The editor opens the view that suits the item, and you can switch view before you place it.
+
+   | Item | Opens | Lands on |
+   |---|---|---|
+   | Large furniture and appliances | Plan, Floor layer | The floor |
+   | Ceiling lights and fans | Plan, Ceiling layer | The room's ceiling |
+   | Sinks, switches, sensors, cameras, mirrors and other small items | 3D | A wall, the floor or the top of furniture |
+
+   - In 3D a preview follows the mouse. Click to place the item, or press Escape to cancel. On a touch screen, tap the spot.
+   - Select an item in 3D, then drag it along its wall or surface. The upper knob sets its height and the round arrow turns it. Hold Alt to turn snapping off.
+   - Click a distance or a height in 3D to type it.
+   - For a sink in a vanity, place the vanity first, then click its top in 3D. The sink hangs in the top with its rim level.
+   - Select a window in 3D to drag its lower and upper edges.
 7. For an LED strip, use the LED strip tool and click along its route. Enter its LED count so each LED has a position.
 8. Press **Save**.
 
 | Tab | Use |
 |---|---|
-| Plan | The 2D editor. **Live** shows real device states; a tap on a device then opens its Home Assistant dialog. |
-| 3D | The whole house or one floor from any side. Tilt, pull floors apart, cut away the near walls. |
+| Plan | The editor. Switch between **Plan** and **3D**, and between the **Floor** and **Ceiling** layers. Show the whole house, one floor or one room. **Live** shows real device states. A click selects a device, and **Open in Home Assistant** beside the plan opens its dialog. |
 | Devices | Which Home Assistant devices are placed, and where. |
 | Settings | Floors, heights, grid, import and export. |
+
+The address can name the view: `?view=3d&floor=<name or id>&room=<name or area>&layer=ceiling`. Press `?` in the Plan tab for the keyboard shortcuts.
 
 ## Dashboard card
 
@@ -102,8 +118,24 @@ Websocket commands, for frontends:
 
 ## Adding a kind of item
 
-1. Add an entry to `custom_components/house_plan/catalogue.json`: id, label, category, default size, how it is mounted, and for a light its pattern.
-2. Add a drawing with the same `symbol` name under `frontend/symbols/`. It receives the item and its state and returns SVG drawn in millimetres.
+1. Add an entry to `custom_components/house_plan/catalogue.json`: id, label, category, default size, how it is mounted, and for a light its pattern. `place` says how the editor places it (`floor`, `ceiling` or `free`) and follows `mount` when left out. `shapes` lists the outlines an item may take.
+2. Add a drawing with the same `symbol` name under `frontend/symbols/`. It receives the item and its state and returns SVG drawn in millimetres. `top` is the plan view and `solid` is the 3D body, built with the shapes in `symbols/iso.js`. Add `thumb` where the plan view makes a poor palette picture.
+
+## Adding your own products
+
+The package lists kinds only. A house lists the products it owns in its own config folder, so they survive an update and stay private.
+
+1. Create `<config>/house_plan/models.json`, a list of `{"names": [...], "kind": "...", "size": [width, depth, height], "drawing": "..."}`. `names` are the model names Home Assistant reports for the device. Sizes are millimetres. `drawing` is optional.
+2. To give a product its own look, create `<config>/house_plan/models.js` beside it. Its default export takes the drawing helpers and returns drawings by name, each with `top`, `solid` or both. The kind's drawing stands in for the part a product leaves out.
+
+```js
+export default function drawings(kit) {
+  const { g, circle } = kit;
+  return { round_fan: { top: (item) => g(null, circle(0, 0, item.size[0] / 2, "hp-b")) } };
+}
+```
+
+Both files are read when the integration loads. An item whose `model` matches a name takes the product's size when it is added and its drawing from then on.
 
 ## Licence
 

@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from . import geometry
-from .catalogue import KINDS
+from .catalogue import KINDS, shapes
 from .const import (
     DEFAULT_CEILING_HEIGHT,
     DEFAULT_GRID,
@@ -175,6 +175,7 @@ class Item:
     path: list[list[int]] | None
     strip: Strip | None
     links_floor: str | None
+    shape: str
     model: str
     notes: str
     locked: bool
@@ -490,7 +491,7 @@ class _Check:
         )
 
     def item(self, raw: Any, path: str) -> Item | None:
-        keys = ("id", "kind", "name", "position", "rotation", "size", "entity_id", "device_id", "entities", "light", "path", "strip", "links_floor", "model", "notes", "locked")
+        keys = ("id", "kind", "name", "position", "rotation", "size", "entity_id", "device_id", "entities", "light", "path", "strip", "links_floor", "shape", "model", "notes", "locked")
         data = self.table(raw, path, keys, DERIVED_ITEM_KEYS)
         if data is None:
             return None
@@ -521,10 +522,20 @@ class _Check:
             path=self.line(data.get("path"), f"{path}.path"),
             strip=self.strip(data.get("strip"), f"{path}.strip"),
             links_floor=self.optional_text(data, "links_floor", path),
+            shape=self.shape(data, kind if entry is not None else None, path),
             model=self.text(data, "model", path),
             notes=self.text(data, "notes", path, NOTES_LENGTH),
             locked=self.flag(data, "locked", path),
         )
+
+    def shape(self, raw: dict[str, Any], kind: str | None, path: str) -> str:
+        """The item's shape. Empty stands for the kind's default."""
+        value = self.text(raw, "shape", path)
+        if value and kind is not None and value not in shapes(kind):
+            options = ", ".join(shapes(kind))
+            self.fail(f"{path}.shape", f"must be empty or one of {options}" if options else "must be empty for this kind")
+            return ""
+        return value
 
     def roles(self, raw: Any, path: str) -> dict[str, str]:
         if not isinstance(raw, dict):

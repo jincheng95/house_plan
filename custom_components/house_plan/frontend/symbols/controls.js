@@ -2,6 +2,7 @@
 // face-on (width by height), because their true plan view is a sliver.
 
 import { g, rect, centredRect, circle, line, path, moveTo, lineTo, arc, arcs, corner } from "./kit.js";
+import { build, plate, rounded, onFront, onBack } from "./iso.js";
 
 // Width and height of a wall device's face.
 const face = (item) => [item.size[0], Math.max(item.size[2], item.size[1])];
@@ -23,6 +24,8 @@ export const wall_switch = {
       line(-rw / 2, 0, rw / 2, 0, "hp-d"),
     );
   },
+
+  solid: plate((...args) => wall_switch.top(...args)),
 };
 
 export const outlet = {
@@ -39,12 +42,31 @@ export const outlet = {
       circle(0, r * 0.48, r * 0.12, state.on ? "hp-acc-f" : "hp-k"),
     );
   },
+
+  // A plug body standing out from the wall plate.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const wall = -d / 2 + Math.min(8, d * 0.3);
+    const b = build(env);
+    b.panel(rounded(w, h, w * 0.12, 0, h / 2), -d / 2, wall, "hp-b");
+    b.panel(rounded(w * 0.78, h * 0.62, w * 0.2, 0, h / 2), wall, d / 2, "hp-w", onFront(env, d / 2, 0, h / 2, circle(0, 0, w * 0.13, state.on ? "hp-acc-f" : "hp-k")));
+    return b.done();
+  },
 };
 
 export const button = {
   top(item, state) {
     const r = Math.min(item.size[0], item.size[1]) / 2;
     return g(null, circle(0, 0, r, "hp-b"), circle(0, 0, r * 0.56, state.on ? "hp-acc-f" : "hp-w"), circle(0, 0, r * 0.16, "hp-k"));
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
+    const b = build(env);
+    b.cylinder(0, 0, r, 0, h * 0.6, "hp-b");
+    b.cylinder(0, 0, r * 0.72, h * 0.6, h, state.on ? "hp-acc-f" : "hp-w");
+    return b.done();
   },
 };
 
@@ -69,6 +91,19 @@ export const lock = {
       line(0, top + bh * 0.42, 0, top + bh * 0.72, "hp-l hp-thick"),
     );
   },
+
+  // A plate with a thumb turn, level when locked and upright when open.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const wall = -d / 2 + d * 0.4;
+    const [tw, th] = state.locked === false ? [w * 0.2, w * 0.72] : [w * 0.72, w * 0.2];
+    const mid = h * 0.36;
+    const b = build(env);
+    b.panel(rounded(w, h, w * 0.3, 0, h / 2), -d / 2, wall, state.locked ? "hp-b3" : "hp-b", onFront(env, wall, 0, h * 0.76, circle(0, 0, w * 0.1, state.locked === false ? "hp-w hp-warn" : "hp-k")));
+    b.tube([0, wall, mid], [0, d * 0.25, mid], w * 0.24, w * 0.24, "hp-b1");
+    b.panel(rounded(tw, th, w * 0.08, 0, mid), d * 0.25, d / 2, "hp-w");
+    return b.done();
+  },
 };
 
 export const blind = {
@@ -85,6 +120,20 @@ export const blind = {
       slats,
     );
   },
+
+  // The rail stays at the top and the slats come down as it closes.
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const rail = Math.min(60, h * 0.1);
+    const drop = (h - rail) * Math.max(0.04, state.available ? 1 - state.open : 0);
+    const [y0, y1] = [-d * 0.12, d * 0.12];
+    const slats = [];
+    for (let y = 50; y < drop - 15; y += 50) slats.push(line(-w * 0.48, y, w * 0.48, y, "hp-d"));
+    const b = build(env);
+    b.box([-w / 2, -d / 2, h - rail], [w / 2, d / 2, h], "hp-b3");
+    b.box([-w * 0.48, y0, h - rail - drop], [w * 0.48, y1, h - rail], state.running ? "hp-w hp-pulse" : "hp-w", onFront(env, y1, 0, h - rail, slats), onBack(env, y0, 0, h - rail, slats));
+    return b.done();
+  },
 };
 
 export const hub = {
@@ -97,5 +146,13 @@ export const hub = {
       dots,
       state.on ? arcs(0, -d * 0.02, d * 0.14, d * 0.13, 2, -90, 100, "hp-acc") : null,
     );
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const lamps = [-1, 0, 1].map((i) => circle(i * w * 0.14, 0, Math.min(h * 0.12, 8), state.on ? "hp-acc-f" : "hp-k"));
+    const b = build(env);
+    b.extrusion(rounded(w, d, corner(w, d, 0.2)), 0, h, "hp-b", onFront(env, d / 2, 0, h * 0.5, lamps));
+    return b.done();
   },
 };

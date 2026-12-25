@@ -3,11 +3,12 @@
 // loads only for a card with `view: 3d`.
 
 import { s } from "./lib/svg.js";
-import { pointInPolygon, openingRooms } from "./lib/geometry.js";
 import { drawFloor, floorBounds, updateItems } from "./lib/render2d.js";
 import { RENDER_STYLES } from "./lib/render_styles.js";
+import { roomFloor } from "./lib/scope.js";
 import { itemEntities } from "./lib/state.js";
 import { Rover } from "./lib/roving.js";
+import { loadDrawings } from "./symbols/index.js";
 
 const DOMAIN = "house_plan";
 const MARGIN = 0.04;
@@ -111,6 +112,7 @@ export class CardView {
     this.listen(hass.connection);
     try {
       this.catalogue ||= await hass.callWS({ type: `${DOMAIN}/catalogue/get` }).then((answer) => answer.catalogue || answer);
+      await loadDrawings(this.catalogue.drawings);
       const off = await hass.connection.subscribeMessage((message) => this.planChanged(message.plan), { type: `${DOMAIN}/plan/subscribe` }, { resubscribe: false });
       if (this.host.isConnected) this.off = off;
       else off();
@@ -244,7 +246,7 @@ export class CardView {
     const { floor, room } = target;
     const base = { states: hass.states, catalogue: this.catalogue, live: config.live !== false, labels: !room, selection: new Set(), dark: Boolean(hass.themes && hass.themes.darkMode) };
     const width = Math.max(this.stage.clientWidth, 120);
-    const shown = room ? roomOnly(floor, room) : floor;
+    const shown = room ? roomFloor(floor, room.id) : floor;
     const plan = three ? { ...this.plan, floors: [shown] } : this.plan;
     const fit = three ? { ...base, yaw: config.yaw ?? 35, pitch: config.pitch ?? 38, floors: [floor.id], cutaway: true, explode: 0 } : { ...base, room: room ? room.id : null, dimensions: false, units: "metric" };
     const box = three ? this.space.spaceBounds(plan, fit) : floorBounds(plan, floor, fit.room);
@@ -298,14 +300,4 @@ export class CardView {
     const hit = (shown.items || []).find((i) => i.id === id) || (shown.openings || []).find((o) => o.id === id);
     if (hit && hit.entity_id) this.host.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: hit.entity_id }, bubbles: true, composed: true }));
   }
-}
-
-// A copy of the floor that holds one room and what belongs to it.
-function roomOnly(floor, room) {
-  return {
-    ...floor,
-    rooms: [room],
-    openings: (floor.openings || []).filter((o) => openingRooms(floor, o).includes(room.id)),
-    items: (floor.items || []).filter((i) => pointInPolygon([i.position[0], i.position[1]], room.polygon)),
-  };
 }

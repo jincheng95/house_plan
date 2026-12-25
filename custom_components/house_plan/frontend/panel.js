@@ -5,23 +5,32 @@
 // it to the integration.
 
 import { Api, errorText } from "./lib/api.js";
-import { button, debounce, errorBox, fire, h, iconButton, replace, typing } from "./lib/dom.js";
+import { KindFinder } from "./lib/devices.js";
+import { button, debounce, errorBox, fire, h, iconButton, replace } from "./lib/dom.js";
 import { loadPickers, refreshPickers } from "./lib/ha.js";
+import { inDialog, typing } from "./lib/keys.js";
 import { PlanStore, normalisePlan, savable, validatePlan } from "./lib/model.js";
 import { loadPref, removePref, savePref } from "./lib/prefs.js";
+import { LAYERS, MODES, groundFloor, readAddress, scopeFromAddress, validScope } from "./lib/scope.js";
 import { STYLES } from "./lib/styles.js";
 import { formatField, formatLength, parseLength, unitSystem } from "./lib/units.js";
 import DevicesView from "./views/devices.js";
 import PlanView from "./views/plan.js";
 import SettingsView from "./views/settings.js";
-import SpaceView from "./views/space.js";
 
 const TABS = [
   { id: "plan", title: "Plan", view: PlanView, wide: true },
-  { id: "space", title: "3D", view: SpaceView, wide: true },
   { id: "devices", title: "Devices", view: DevicesView },
   { id: "settings", title: "Settings", view: SettingsView },
 ];
+
+// Paths of the 3D view when it was a tab. They open the workspace in 3D.
+
+const SPACE_PATHS = ["space", "3d"];
+
+// The view, the layer and the scope are kept in the browser under this key.
+
+const WORKSPACE_KEY = "workspace";
 
 // The unsaved draft is kept in the browser under this key, with the revision
 // it was based on, so leaving the panel does not lose it.
@@ -37,13 +46,14 @@ class HousePlanPanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this.api = new Api(() => this._hass);
     this.store = new PlanStore();
-    this.state = { floorId: null };
+    this.state = { mode: "plan", layer: "floor", scope: { floor: null, room: null } };
     this._views = {};
     this._tab = "plan";
     this._startParams = {};
     this._catalogue = null;
     this._loaded = false;
     this._saving = false;
+    this._onKey = (ev) => this._key(ev);
     this._saveDraftSoon = debounce(() => this._saveDraft(), DRAFT_DELAY);
     this._onBeforeUnload = (ev) => {
       this._saveDraft();
@@ -80,7 +90,10 @@ class HousePlanPanel extends HTMLElement {
 
   set route(route) {
     const id = String(route?.path || "").replace(/^\//, "").split("/")[0];
-    if (TABS.some((t) => t.id === id)) this._tab = id;
+    const space = SPACE_PATHS.includes(id);
+    if (!space && !TABS.some((t) => t.id === id)) return;
+    this._tab = space ? "plan" : id;
+    if (space) this._pathMode = "3d";
   }
 
   set panel(panel) {
@@ -89,8 +102,18 @@ class HousePlanPanel extends HTMLElement {
 
   connectedCallback() {
     window.addEventListener("beforeunload", this._onBeforeUnload);
+
+    // The capture phase on the window runs before Home Assistant's own
+    // single-key shortcuts, which listen on the window as well.
+
+    window.addEventListener("keydown", this._onKey, { capture: true });
     if (this._built) {
-      if (this._loaded) this._subscribe();
+      if (!this._loaded) return;
+      this._subscribe();
+      if (this._pathMode || location.search !== this._search) {
+        this._readWorkspace();
+        this._show(this._tab, {});
+      }
       return;
     }
     this._build();
@@ -101,6 +124,7 @@ class HousePlanPanel extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener("beforeunload", this._onBeforeUnload);
+    window.removeEventListener("keydown", this._onKey, { capture: true });
     this._saveDraftSoon.cancel();
     this._saveDraft();
     this._unsubscribe();
@@ -113,6 +137,9 @@ class HousePlanPanel extends HTMLElement {
       api: this.api,
       store: this.store,
       state: this.state,
+      kinds: new KindFinder(this.api, () => this._catalogue),
+      setScope: (scope) => this._setWorkspace({ scope: validScope(this.store.plan, scope) }),
+      setWorkspace: (patch) => this._setWorkspace(patch),
       hass: () => this._hass,
       narrow: () => this.hasAttribute("narrow"),
       catalogue: () => this._catalogue,
@@ -186,7 +213,31 @@ class HousePlanPanel extends HTMLElement {
       this._dialog,
       this._toastEl,
     );
-    this.addEventListener("keydown", (ev) => this._key(ev));
+  }
+
+  // --- What the workspace shows ---
+
+  // The address wins over what the browser remembers. A first visit opens the ground floor.
+
+  _readWorkspace() {
+    const plan = this.store.plan;
+    const saved = loadPref(WORKSPACE_KEY, {});
+    const address = readAddress(location.search);
+    this._search = location.search;
+    const mode = this._pathMode || address.mode || saved.mode;
+    const layer = address.layer || saved.layer;
+    this._pathMode = null;
+    this.state.mode = MODES.includes(mode) ? mode : "plan";
+    this.state.layer = LAYERS.includes(layer) ? layer : "floor";
+    this.state.scope = scopeFromAddress(plan, address) || validScope(plan, saved.scope || { floor: groundFloor(plan)?.id });
+  }
+
+  // Changes the view, the layer or the scope, and remembers all three.
+
+  _setWorkspace(patch) {
+    Object.assign(this.state, patch);
+    const { mode, layer, scope } = this.state;
+    savePref(WORKSPACE_KEY, { mode, layer, scope });
   }
 
   // Reads the plan and the catalogue, then opens the first tab.
@@ -199,6 +250,7 @@ class HousePlanPanel extends HTMLElement {
       this._draftOffered = Boolean(draft);
       this.store.reset(normalisePlan(answer.plan, catalogue), answer.revision);
       this._loaded = true;
+      this._readWorkspace();
       this._show(this._tab, this._startParams);
       this._subscribe();
       this._offerDraft(draft, answer.revision);
@@ -390,22 +442,26 @@ class HousePlanPanel extends HTMLElement {
     });
   }
 
-  // Undo, redo and save from the keyboard, outside text fields.
+  // Every key press on the page passes here first. A key the panel uses goes no further.
 
   _key(ev) {
-    if (!(ev.ctrlKey || ev.metaKey)) return;
+    if (!this._loaded || this._dialog.open || inDialog(ev)) return;
+    if (!this._shellKey(ev) && !this._views[this._tab]?.keyDown?.(ev)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }
+
+  // Undo, redo and save. Only save works from a text field. True when the key was used.
+
+  _shellKey(ev) {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return false;
     const key = ev.key.toLowerCase();
-    if (key === "s") {
-      ev.preventDefault();
-      this._save();
-    } else if (typing(ev)) return;
-    else if (key === "z" && !ev.shiftKey) {
-      ev.preventDefault();
-      this.store.undo();
-    } else if (key === "y" || (key === "z" && ev.shiftKey)) {
-      ev.preventDefault();
-      this.store.redo();
-    }
+    if (key === "s" && !ev.shiftKey) this._save();
+    else if (typing(ev)) return false;
+    else if (key === "z" && !ev.shiftKey) this.store.undo();
+    else if (key === "y" || (key === "z" && ev.shiftKey)) this.store.redo();
+    else return false;
+    return true;
   }
 
   // Arrow keys, Home and End move between tabs and open the one they reach.

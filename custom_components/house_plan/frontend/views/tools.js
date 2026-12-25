@@ -8,13 +8,16 @@
 import * as geo from "../lib/geometry.js";
 import { facing } from "../lib/layout.js";
 import * as model from "../lib/model.js";
-import { snapAngle, snapDelta, snapPoint, snapToGrid } from "../lib/snap.js";
+import { itemInRoom, layerOf, roomFloor } from "../lib/scope.js";
+import { snapAngle, snapDelta, snapPoint, snapSquare, snapToGrid } from "../lib/snap.js";
 
 const DRAG_START = 4;
 const SNAP_PIXELS = 10;
 const WALL_PIXELS = 28;
 const MIN_ROOM = 300;
 const MIN_ITEM = 50;
+const MIN_SHAPE = 50;
+const TURN_STEP = 15;
 
 // Two taps on the same thing within this time and distance are a double tap.
 
@@ -25,7 +28,10 @@ const spec = (id, key, icon, label, hint) => ({ id, key, icon, label, hint });
 
 export const TOOLS = [
   spec("select", "v", "mdi:cursor-default-outline", "Select", "Click something to select it and drag to move it. Drag empty space to pan."),
-  spec("room", "r", "mdi:vector-square", "Room", "Drag a rectangle. Or click each corner, then double-click or press Enter to close the shape."),
+  spec("room", "r", "mdi:vector-square", "Room", "Drag a rectangle to make a room. For an L or a U, use Outline, or draw a rectangle and cut a part away."),
+  spec("polygon", "p", "mdi:vector-polygon", "Outline", "Click each corner of the room, then click the first corner again to close it. Backspace takes back a corner."),
+  spec("add", "u", "mdi:vector-union", "Add part", "Drag a rectangle that overlaps the selected room to join it to the room. Hold Shift to cut it out instead."),
+  spec("cut", "x", "mdi:vector-difference-ab", "Cut part", "Drag a rectangle over a part of the selected room to remove it, such as a staircase. Hold Shift to add it instead."),
   spec("door", "d", "mdi:door", "Door", "Click a wall to add a door."),
   spec("window", "w", "mdi:window-closed-variant", "Window", "Click a wall to add a window."),
   spec("zone", "z", "mdi:select-drag", "Zone", "Drag a rectangle inside a room to mark a zone."),
@@ -40,13 +46,18 @@ export const SHORTCUTS = [
   ["[ and ]", "Step through the rooms, doors, windows and items of the floor"],
   ["Arrow keys", "Move the selection by one grid step; with Shift, by ten. With nothing selected, pan"],
   ["Enter", "Go to the first field of the selection's details"],
-  ["Escape", "Stop drawing, go back to Select, or clear the selection"],
-  ["Delete", "Delete the selection"],
+  ["Escape", "Stop drawing or placing, go back to Select, or clear the selection"],
+  ["Delete", "Delete the selection, or the picked corner of a room"],
+  ["3", "Switch between Plan and 3D"],
+  ["Arrow keys in 3D", "Move the selected item along its wall or the floor. With nothing selected, turn the house"],
+  ["Page Up, Page Down in 3D", "Raise or lower the selected item or window by one grid step; with Shift, by ten"],
   ["Ctrl + D", "Duplicate the selected room or item"],
   ["Ctrl + Z, Ctrl + Shift + Z", "Undo and redo"],
   ["Ctrl + S", "Save"],
   ["+, - and 0", "Zoom in, zoom out and fit the floor"],
   ["Space + drag", "Pan"],
+  ["Shift while turning", "Turn in steps of 15°"],
+  ["Shift while adding or cutting a part", "Swap adding and cutting"],
   ["Alt while dragging", "No snapping; move a wall without its neighbour"],
   ...TOOLS.map((t) => [t.key.toUpperCase(), `${t.label} tool`]),
   ["?", "Show this list"],
@@ -111,6 +122,8 @@ export class Interaction {
   // --- Pointer events ---
 
   hit(ev) {
+    const tile = ev.target.closest?.("[data-tile]");
+    if (tile) return { type: "floor", id: tile.dataset.tile };
     const grip = ev.target.closest?.("[data-handle]");
     if (grip) return { handle: grip.dataset.handle, data: grip.dataset };
     const el = ev.target.closest?.("[data-type]");
@@ -134,6 +147,9 @@ export class Interaction {
     const begin = {
       select: this.selectDown,
       room: this.roomDown,
+      polygon: this.polygonDown,
+      add: this.shapeDown,
+      cut: this.shapeDown,
       door: this.openingDown,
       window: this.openingDown,
       zone: this.zoneDown,
@@ -177,7 +193,14 @@ export class Interaction {
     }
     this.store.commit();
     this.view.snap = null;
+    this.dropReadout();
     this.view.drawOverlay();
+  }
+
+  // Clears the size or angle shown while a handle was dragged.
+
+  dropReadout() {
+    if (["size", "angle"].includes(this.view.draft?.kind)) this.view.draft = null;
   }
 
   leave() {
@@ -192,6 +215,7 @@ export class Interaction {
   startPinch() {
     if (this.drag) {
       this.drag = null;
+      this.dropReadout();
       this.store.commit();
     }
     const [a, b] = [...this.pointers.values()];
@@ -217,13 +241,15 @@ export class Interaction {
       const span = this.openingSpan(ev, tool);
       view.draft = span ? { kind: "opening", hover: true, ...span } : null;
       view.snap = null;
-    } else if (tool === "room" && view.draft?.kind === "room") view.draft.cursor = this.snapped(ev);
-    else if (tool === "room") this.snapped(ev);
+    } else if (tool === "polygon") {
+      const at = this.cornerPoint(ev);
+      if (view.draft?.kind === "room") view.draft.cursor = at;
+    } else if (tool === "room" || tool === "add" || tool === "cut") this.snapped(ev);
     else if (tool === "strip") {
       const at = this.snapped(ev);
       if (view.draft?.kind === "strip") view.draft.cursor = at;
     } else if (tool === "item" && view.armedKind) {
-      view.draft = { kind: "ghost", hover: true, ...this.itemSpot(ev, view.armedKind) };
+      this.preview(ev, view.armedKind, view.armedLink);
     } else if (tool === "measure") {
       const at = this.snapped(ev);
       if (view.draft?.kind === "measure" && view.draft.open) view.draft.b = at;
@@ -241,12 +267,12 @@ export class Interaction {
     return Boolean(again);
   }
 
-  // Adds a corner in the middle of an edge of the selected room and picks it.
+  // Adds a corner on an edge of the selected room, at `pt` or in the middle, and picks it.
 
-  addCorner(index) {
+  addCorner(index, pt = null) {
     const view = this.view;
     const roomId = view.selection.id;
-    const at = this.store.edit((plan) => model.insertPoint(model.findFloor(plan, view.floorId), roomId, index));
+    const at = this.store.edit((plan) => model.insertPoint(model.findFloor(plan, view.floorId), roomId, index, pt));
     if (at < 0) return view.ctx.toast("A corner does not fit on that edge.");
     view.setActiveHandle({ handle: "vertex", index: at });
   }
@@ -263,8 +289,15 @@ export class Interaction {
   selectDown(ev, start) {
     const view = this.view;
     const hit = this.hit(ev);
+    if (hit?.type === "floor") return { ...start, kind: "pan", click: () => view.setScope({ floor: hit.id, room: null }) };
     if (hit?.handle) return this.handleDrag(hit, start);
     if (!hit) return { ...start, kind: "pan", click: () => view.select(null) };
+
+    // With one room in scope its floor is the background, so a drag on it pans.
+
+    if (hit.type === "room" && view.scope.room) {
+      return { ...start, kind: "pan", click: () => view.select(view.selection?.id === hit.id ? null : hit) };
+    }
     const selection = hit.type === "zone" ? { type: "zone", id: hit.id } : hit;
     view.select(selection);
     return this.moveDrag(selection, start);
@@ -312,7 +345,12 @@ export class Interaction {
     if (!item || item.locked) return { ...start, kind: "none" };
     const base = [item.position[0], item.position[1]];
     const kind = view.catalogue.byId[item.kind];
-    const others = floor.items.filter((i) => i.id !== id).map((i) => [i.position[0], i.position[1]]);
+    const kindOf = (kindId) => view.catalogue.byId[kindId];
+
+    // Only what is on show pulls the item into line.
+
+    const shown = roomFloor(floor, view.scope.room).items.filter((i) => i.id !== id && (view.layer !== "ceiling" || layerOf(kindOf(i.kind)) === "ceiling"));
+    const others = shown.map((i) => [i.position[0], i.position[1]]);
     return {
       ...start,
       kind: "move",
@@ -322,10 +360,12 @@ export class Interaction {
         const at = geo.add(base, snap.delta);
         const seat = item.path ? null : this.wallSeat(ev, kind, at, item.size, floor);
         view.snap = seat ? { guides: [seat.guide], kind: "edge", point: seat.position } : snap;
-        edit((f) => {
-          model.setItemPosition(f, id, seat ? seat.position : at);
-          if (seat) model.rotateItem(f, id, seat.rotation);
-        });
+        edit((f, plan) =>
+          model.keepHung(plan, f, kindOf, () => {
+            model.setItemPosition(f, id, seat ? seat.position : at);
+            if (seat) model.rotateItem(f, id, seat.rotation);
+          }),
+        );
       },
     };
   }
@@ -334,7 +374,8 @@ export class Interaction {
 
   wallSeat(ev, kind, at, size, floor = this.view.floor) {
     if (ev.altKey || kind?.mount !== "wall") return null;
-    const wall = model.wallUnder(floor, at, Math.max(WALL_PIXELS * this.canvas.px, size[1]));
+    const scoped = this.view.scope.room;
+    const wall = model.wallUnder(roomFloor(floor, scoped), at, Math.max(WALL_PIXELS * this.canvas.px, size[1]));
     if (!wall) return null;
     const on = geo.closestOnSegment(at, wall.a, wall.b);
     let normal = geo.normal(wall.a, wall.b);
@@ -342,6 +383,11 @@ export class Interaction {
     const room = geo.roomAt(floor, at);
     const inward = room ? geo.dot(normal, geo.sub(geo.centroid(room.polygon), on)) : side;
     if ((Math.abs(side) > 1 ? side : inward) < 0) normal = geo.scale(normal, -1);
+
+    // A room in scope takes the item on its own side of the wall.
+
+    const own = scoped && model.findRoom(floor, scoped);
+    if (own && !geo.pointInPolygon(geo.add(on, geo.scale(normal, 20)), own.polygon)) normal = geo.scale(normal, -1);
     const off = size[1] / 2 + this.view.plan.settings.wall_thickness / 2;
     const position = geo.roundPoint(geo.add(on, geo.scale(normal, off)));
     return { position, rotation: facing(normal), guide: { a: wall.a, b: wall.b } };
@@ -356,6 +402,7 @@ export class Interaction {
 
     const tap = `${hit.handle}:${index}`;
 
+    if (hit.handle === "gap") return { ...start, kind: "none", click: (up) => view.openGap(hit.data.side, up.clientX, up.clientY) };
     if (hit.handle === "vertex") {
       const from = [...model.findRoom(floor, id).polygon[index]];
       return {
@@ -398,7 +445,7 @@ export class Interaction {
         kind: "handle",
         tap,
         click: () => view.setActiveHandle({ handle: "edge", index }),
-        double: () => this.addCorner(index),
+        double: (ev) => this.addCorner(index, geo.closestOnSegment(this.snapped(ev, { floor, edges: false }), a, b)),
         step: (ev) => {
           const raw = geo.add(mid, geo.scale(normal, geo.dot(geo.sub(this.point(ev), start.at), normal)));
           const snap = snapPoint(raw, this.snapContext(ev, { floor, skipAt: [a, b], edges: false }));
@@ -438,12 +485,15 @@ export class Interaction {
     const item = model.findItem(floor, id);
     const centre = [item.position[0], item.position[1]];
     if (hit.handle === "rotate") {
+      const angle = (pt) => (Math.atan2(pt[1] - centre[1], pt[0] - centre[0]) * 180) / Math.PI;
+      const from = angle(start.at);
       return {
         ...start,
         kind: "handle",
         step: (ev) => {
-          const [dx, dy] = geo.sub(this.point(ev), centre);
-          const turn = snapAngle((Math.atan2(dx, -dy) * 180) / Math.PI, { off: ev.altKey });
+          const raw = item.rotation + angle(this.point(ev)) - from;
+          const turn = ev.shiftKey ? snapAngle(raw, { step: TURN_STEP, within: TURN_STEP }) : snapAngle(raw, { off: ev.altKey });
+          view.draft = { kind: "angle", at: centre, angle: turn };
           edit((f) => model.rotateItem(f, id, turn));
         },
       };
@@ -468,7 +518,6 @@ export class Interaction {
             model.setItemPosition(f, id, middle);
           });
         },
-        end: () => (view.draft = null),
       };
     }
     return null;
@@ -479,13 +528,11 @@ export class Interaction {
   roomDown(ev, start) {
     const view = this.view;
     const a = this.snapped(ev);
-    const points = view.draft?.kind === "room" ? view.draft.points : [];
     return {
       ...start,
       kind: "draw",
-      tap: "draw",
-      double: () => this.finish(),
-      step: (move) => (view.draft = { kind: "room", points, rect: [a, this.snapped(move)] }),
+      click: () => view.ctx.toast("Drag to draw a rectangle. To click corners, use the Outline tool."),
+      step: (move) => (view.draft = { kind: "room", rect: [a, this.snapped(move)] }),
       end: () => {
         const rect = view.draft?.rect;
         view.draft = null;
@@ -493,12 +540,89 @@ export class Interaction {
         if (small) return view.ctx.toast("That room is too small. Drag a larger rectangle.");
         this.addRoom(model.rectPolygon(rect[0], rect[1]));
       },
-      click: () => {
-        const closes = points.length >= 3 && geo.distance(a, points[0]) <= SNAP_PIXELS * this.canvas.px;
-        if (closes) return this.finish();
-        view.draft = { kind: "room", points: [...points, a], cursor: a };
+    };
+  }
+
+  // The next corner of an outline: the first corner to close it, else a snap
+  // to the plan, else a point square to the last edge, else the grid.
+
+  cornerPoint(ev) {
+    const view = this.view;
+    const points = view.draft?.kind === "room" ? view.draft.points : [];
+    const raw = this.point(ev);
+    const reach = SNAP_PIXELS * this.canvas.px;
+    if (points.length >= 3 && geo.distance(raw, points[0]) <= reach) {
+      view.snap = { point: points[0], kind: "corner", guides: [] };
+      return points[0];
+    }
+    const at = this.snapped(ev);
+    if (ev.altKey || !points.length || ["corner", "edge"].includes(view.snap.kind)) return at;
+    const square = snapSquare(raw, points[points.length - 1], points[points.length - 2], { grid: view.plan.settings.grid });
+    if (!square) return at;
+
+    // A corner level with the first one lets the outline close square.
+
+    const first = points[0];
+    for (const axis of [0, 1]) {
+      const last = points[points.length - 1];
+      if (points.length >= 2 && square[1 - axis] === last[1 - axis] && Math.abs(square[axis] - first[axis]) <= reach) square[axis] = first[axis];
+    }
+    view.snap = { point: square, kind: "align", guides: [{ a: points[points.length - 1], b: square }] };
+    return square;
+  }
+
+  polygonDown(ev, start) {
+    const view = this.view;
+    const at = this.cornerPoint(ev);
+    const points = view.draft?.kind === "room" ? view.draft.points : [];
+    const put = () => {
+      if (points.length >= 3 && geo.samePoint(at, points[0])) return this.finish();
+      if (points.length && geo.samePoint(at, points[points.length - 1])) return;
+      view.draft = { kind: "room", points: [...points, at], cursor: at };
+    };
+    return { ...start, kind: "draw", tap: "draw", double: () => this.finish(), click: put, end: put };
+  }
+
+  // Joins a dragged rectangle to a room, or cuts it out. The room is the
+  // selected one, the one in scope, or the one the drag starts in.
+
+  shapeDown(ev, start) {
+    const view = this.view;
+    const picked = view.selection?.type === "room" ? view.selection.id : view.scope.room;
+    const roomId = picked || geo.roomAt(view.floor, start.at)?.id;
+    if (!roomId) {
+      view.ctx.toast("Select a room first, or start the rectangle inside one.");
+      return null;
+    }
+    view.select({ type: "room", id: roomId });
+    const a = this.snapped(ev);
+    const swap = { add: "cut", cut: "add" };
+    const how = (move) => (move.shiftKey ? swap[view.tool] : view.tool);
+    return {
+      ...start,
+      kind: "draw",
+      click: () => view.ctx.toast("Drag a rectangle over the part to add or cut."),
+      step: (move) => (view.draft = { kind: "shape", how: how(move), rect: [a, this.snapped(move)] }),
+      end: () => {
+        const draft = view.draft;
+        view.draft = null;
+        const [p, q] = draft.rect;
+        if (Math.abs(p[0] - q[0]) < MIN_SHAPE || Math.abs(p[1] - q[1]) < MIN_SHAPE) return;
+        this.reshape(roomId, model.rectPolygon(p, q), draft.how);
       },
     };
+  }
+
+  // Tries the change on a copy, so a refused one leaves no undo step.
+
+  reshape(roomId, rect, how) {
+    const view = this.view;
+    const { problem } = model.reshapeRoom(model.clone(view.floor), roomId, rect, how);
+    if (problem) return view.ctx.toast(problem);
+    const { lost } = this.store.edit((plan) => model.reshapeRoom(model.findFloor(plan, view.floorId), roomId, rect, how));
+    view.setTool("select");
+    view.select({ type: "room", id: roomId });
+    view.reportLost(lost);
   }
 
   addRoom(polygon) {
@@ -524,9 +648,10 @@ export class Interaction {
       const path = model.cleanPolygon(draft.points);
       if (path.length < 2 || geo.samePoint(path[0], path[path.length - 1])) view.ctx.toast("Click at least two points for a strip.");
       else {
-        const kind = view.catalogue.byId["light.strip"] || view.catalogue.kinds.find((k) => k.linear);
+        const kind = (view.armedKind?.linear && view.armedKind) || view.catalogue.byId["light.strip"] || view.catalogue.kinds.find((k) => k.linear);
         const points = path.map((p) => [p[0], p[1], kind.z ?? 0]);
-        const item = this.store.edit((plan) => model.addItem(plan, view.ensureFloor(plan), kind, path[0], { path: points }));
+        const link = view.armedLink || {};
+        const item = this.store.edit((plan) => model.addItem(plan, view.ensureFloor(plan), kind, path[0], { path: points, ...link }));
         view.setTool("select");
         view.select({ type: "item", id: item.id });
       }
@@ -587,14 +712,21 @@ export class Interaction {
 
   // Where an item of this kind would land under the pointer.
 
-  itemSpot(ev, kind) {
+  itemSpot(ev, kind, size = null) {
+    const box = size || kind.size;
     const view = this.view;
     const grid = view.plan.settings.grid;
     const raw = this.point(ev);
     const at = ev.altKey ? geo.roundPoint(raw) : [snapToGrid(raw[0], grid), snapToGrid(raw[1], grid)];
-    const seat = view.floor ? this.wallSeat(ev, kind, at, kind.size) : null;
+    const seat = view.floor ? this.wallSeat(ev, kind, at, box) : null;
     view.snap = seat ? { guides: [seat.guide], kind: "edge", point: null } : null;
-    return { at: seat ? seat.position : at, rotation: seat ? seat.rotation : 0, size: kind.size };
+    return { at: seat ? seat.position : at, rotation: seat ? seat.rotation : 0, size: box };
+  }
+
+  // Shows the item under the pointer before it is placed.
+
+  preview(ev, kind, link) {
+    this.view.draft = { kind: "ghost", hover: true, item: kind, ...this.itemSpot(ev, kind, link?.size) };
   }
 
   itemDown(ev, start) {
@@ -606,13 +738,25 @@ export class Interaction {
     return { ...start, kind: "draw", click: (up) => this.place(view.armedKind, up) };
   }
 
-  // Adds an item of `kind` under the pointer and selects it.
+  // Adds an item of `kind` under the pointer and selects it. `link` names the
+  // Home Assistant device it stands for: `{ name, entity_id, device_id }`.
 
-  place(kind, ev, props = {}) {
+  place(kind, ev, link = this.view.armedLink) {
+    return this.add(kind, this.itemSpot(ev, kind, link?.size), link);
+  }
+
+  // Adds an item at `{ at, rotation, z }` and selects it. Without a `z` the
+  // kind's own height is used.
+
+  add(kind, spot, link) {
     const view = this.view;
-    const spot = this.itemSpot(ev, kind);
+    const room = view.scope.room;
+    if (room && !itemInRoom(view.floor, room, { position: spot.at })) {
+      view.ctx.toast(`That spot is outside ${model.findRoom(view.floor, room).name || "the room"}. Show the whole floor to place it there.`);
+      return null;
+    }
     const item = this.store.edit((plan) => {
-      return model.addItem(plan, view.ensureFloor(plan), kind, spot.at, { rotation: spot.rotation, ...props });
+      return model.addItem(plan, view.ensureFloor(plan), kind, spot.at, { rotation: spot.rotation, z: spot.z, ...(link || {}) });
     });
     view.draft = null;
     view.snap = null;
@@ -650,25 +794,30 @@ export class Interaction {
 
   // --- Keyboard ---
 
-  // True when the key was used.
+  // True when the key was used. `place` says where the focus is, as `keyPlace` names it.
 
-  key(ev) {
+  key(ev, place = "canvas") {
     const view = this.view;
+    const space = view.mode === "3d";
     const mod = ev.ctrlKey || ev.metaKey;
     const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-    const onCanvas = (ev.composedPath?.()[0] || ev.target) === this.canvas.el;
-    if (key === " ") {
-      if (onCanvas) this.space = true;
-      return onCanvas;
-    }
+    const loose = place === "canvas" || place === "page";
     if (mod && key === "d") {
       view.duplicateSelection();
       return true;
     }
     if (mod || ev.altKey) return false;
+    if (key === " ") {
+      if (loose && !space) this.space = true;
+      return loose && !space;
+    }
     const picked = TOOLS.find((t) => t.key === key);
     if (picked) {
       view.setTool(picked.id);
+      return true;
+    }
+    if (key === "3") {
+      view.setMode(space ? "plan" : "3d");
       return true;
     }
     if (key === "[" || key === "]") {
@@ -680,36 +829,51 @@ export class Interaction {
       return true;
     }
     if (key === "Escape") {
-      if (view.draft) view.draft = null;
+      if (view.draft && !view.draft.hover) view.draft = null;
       else if (view.tool !== "select") view.setTool("select");
       else view.select(null);
       view.keyboardFocus = false;
       view.drawOverlay();
       return true;
     }
-    if (key === "Enter" && onCanvas && view.tool === "select" && view.selection) {
-      view.focusDetails();
-      return true;
-    }
-    if (key === "Enter" && onCanvas && (view.tool === "room" || view.tool === "strip")) {
-      this.finish();
+    if (key === "Enter" && loose) {
+      if (view.tool === "polygon" || view.tool === "strip") this.finish();
+      else if (view.tool === "select" && view.selection) view.focusDetails();
+      else return false;
       return true;
     }
     if (key === "Delete" || key === "Backspace") {
-      view.deleteSelection();
+      this.remove();
       return true;
     }
-    if (key === "+" || key === "=") return this.canvas.zoomBy(1.25), true;
-    if (key === "-") return this.canvas.zoomBy(0.8), true;
+    if (key === "+" || key === "=") return view.zoomBy(1.25), true;
+    if (key === "-") return view.zoomBy(0.8), true;
     if (key === "0") return view.fit(), true;
+    const lift = { PageUp: 1, PageDown: -1 }[key];
+    const step = view.plan.settings.grid * (ev.shiftKey ? 10 : 1);
+    if (lift) return space && view.space.edit.nudge([0, 0], lift * step);
     const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
-    if (arrow) {
-      const step = view.plan.settings.grid * (ev.shiftKey ? 10 : 1);
-      if (view.selection) view.nudge(arrow[0] * step, arrow[1] * step);
-      else this.canvas.panBy(-arrow[0] * 60, -arrow[1] * 60);
-      return true;
+    if (!arrow || !loose) return false;
+    if (space) return view.space.edit.nudge(arrow, step) || view.space.key(ev);
+    if (view.selection && view.floor) view.nudge(arrow[0] * step, arrow[1] * step);
+    else this.canvas.panBy(-arrow[0] * 60, -arrow[1] * 60);
+    return true;
+  }
+
+  // Takes back the last corner while drawing, removes a picked room corner,
+  // or deletes the selection.
+
+  remove() {
+    const view = this.view;
+    const draft = view.draft;
+    if (draft?.points) {
+      const points = draft.points.slice(0, -1);
+      view.draft = points.length ? { ...draft, points } : null;
+      return view.drawOverlay();
     }
-    return false;
+    const active = view.activeHandle;
+    if (view.selection?.type === "room" && active?.handle === "vertex") return this.removeCorner(active.index);
+    return view.deleteSelection();
   }
 
   keyUp(ev) {

@@ -1,19 +1,20 @@
-// The 3D tab. Shows the house from an angle with live device states. Drag
-// turns the view, the wheel or a pinch zooms, and a tap on a device opens it.
-// From the keyboard the arrow keys turn the view and Tab reaches the devices.
+// The 3D view of the workspace. It draws the plan's scope from an angle.
+// Drag turns the view, the wheel or a pinch zooms, and a tap selects. The
+// workspace (`host`) owns the scope, the selection and the live switch.
+// `SpaceEdit` places items here and moves the selected one.
 
-import { h, replace, button, checkbox, iconButton } from "../lib/dom.js";
+import { h, replace, button, checkbox } from "../lib/dom.js";
 import { s } from "../lib/svg.js";
 import { bbox } from "../lib/geometry.js";
 import { makeProjection } from "../lib/project.js";
 import { drawSpace, updateItems, floorStack, spreadToShow } from "../lib/render3d.js";
-import { RENDER_STYLES } from "../lib/render_styles.js";
 import { itemEntities } from "../lib/state.js";
 import { loadPref, savePref } from "../lib/prefs.js";
 import { Rover } from "../lib/roving.js";
+import { SpaceEdit } from "./space_edit.js";
 
 // `explode` stays null until the user moves the Spread floors slider.
-const DEFAULTS = { yaw: 35, pitch: 38, explode: null, cutaway: true, live: true, labels: true, floor: null };
+const DEFAULTS = { yaw: 35, pitch: 38, explode: null, cutaway: true, labels: true };
 const SAVED = Object.keys(DEFAULTS);
 const TURN_STEP = 45;
 const TAP_SLOP = 6;
@@ -21,29 +22,14 @@ const SPREAD_MAX = 6000;
 const SETTLE_MS = 200;
 const FIT_MARGIN = 1.08;
 
-const SPACE_STYLES = `
-.sp { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.sp-bar { row-gap: var(--ha-space-1); column-gap: var(--ha-space-3); }
-.sp-group { display: flex; align-items: center; }
-.sp-slider { display: inline-flex; align-items: center; gap: var(--ha-space-2); min-height: var(--hp-target, var(--ha-space-10)); font-size: var(--ha-font-size-s); color: var(--secondary-text-color); white-space: nowrap; cursor: pointer; }
-.sp-slider input { accent-color: var(--primary-color); width: calc(var(--ha-space-10) * 2.5); height: var(--hp-target, var(--ha-space-10)); margin: 0; cursor: pointer; }
-.sp-stage {
-  position: relative; flex: 1; min-height: calc(var(--ha-space-10) * 6); overflow: hidden; touch-action: none; cursor: grab;
-  background: var(--primary-background-color); color: var(--primary-text-color);
-  font-family: var(--ha-font-family-body, inherit);
-}
-.sp-stage:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-.sp-stage.sp-drag { cursor: grabbing; }
-.sp-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; -webkit-user-select: none; }
-.sp-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ha-space-3); color: var(--secondary-text-color); padding: var(--ha-space-4); text-align: center; }
-`;
-
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const pick = (from, keys) => Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]]));
 
-export default class SpaceView {
-  constructor(ctx) {
+export class SpaceView {
+  constructor(ctx, host) {
     this.ctx = ctx;
-    this.view = { ...DEFAULTS, ...loadPref("space", {}), zoom: 1 };
+    this.host = host;
+    this.view = { ...DEFAULTS, ...pick(loadPref("space", {}), SAVED), zoom: 1 };
     this.watched = new Map();
     this.owners = new Map();
     this.pointers = new Map();
@@ -53,29 +39,33 @@ export default class SpaceView {
     this.visible = true;
     this.stale = false;
     this.spread = 0;
+    this.edit = new SpaceEdit(this, host);
 
-    this.svg = s("svg");
+    this.scene = s("g");
+    this.overlay = s("g", { class: "overlay" });
+    this.svg = s("svg", null, this.scene, this.overlay);
     this.empty = h("div", { class: "sp-empty", hidden: true });
-    this.stage = h("div", { class: "sp-stage", tabindex: "0", role: "group", "aria-label": "The house in 3D. Arrow keys turn it, Tab reaches the devices." }, this.svg, this.empty);
-    this.bar = h("div", { class: "floorbar sp-bar", role: "toolbar", "aria-label": "3D view" });
-    this.el = h("div", { class: "sp" }, h("style", null, SPACE_STYLES + RENDER_STYLES), this.bar, this.stage);
+    const label = "The house in 3D. Arrow keys turn it or move the selected item, Tab reaches the devices, and ? lists all shortcuts.";
+    this.stage = h("div", { class: "sp-stage", tabindex: "0", role: "group", "aria-label": label }, this.svg, this.empty);
+    this.options = h("div", { class: "view-options", role: "group", "aria-label": "3D options", hidden: true });
 
     this.rover = new Rover(this.svg, { order: () => this.stops(), activate: (node) => this.tap(node), leave: () => this.stage.focus() });
+    this.stage.addEventListener("mousedown", (ev) => ev.preventDefault());
     this.stage.addEventListener("pointerdown", (ev) => this.pointerDown(ev));
     this.stage.addEventListener("pointermove", (ev) => this.pointerMove(ev));
     this.stage.addEventListener("pointerup", (ev) => this.pointerUp(ev));
     this.stage.addEventListener("pointercancel", (ev) => this.pointerUp(ev));
+    this.stage.addEventListener("pointerleave", () => this.edit.leave());
     this.stage.addEventListener("wheel", (ev) => this.wheel(ev), { passive: false });
-    this.stage.addEventListener("keydown", (ev) => this.key(ev));
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.invalidate()).observe(this.stage);
     if (typeof IntersectionObserver !== "undefined") new IntersectionObserver((entries) => this.seen(entries[entries.length - 1].isIntersecting)).observe(this.stage);
   }
 
-  // --- What the shell calls ---
+  // --- What the workspace calls ---
 
-  async show() {
+  show() {
     this.measure();
-    this.renderBar();
+    this.renderOptions();
     this.draw();
   }
 
@@ -83,7 +73,7 @@ export default class SpaceView {
   hassChanged(hass) {
     if (!this.root || this.frame) return;
     if (Boolean(hass.themes?.darkMode) !== this.dark) return this.invalidate();
-    if (!this.view.live) return;
+    if (!this.host.live) return;
     const ids = new Set();
     for (const [entity, state] of this.watched) {
       if (hass.states[entity] === state) continue;
@@ -100,10 +90,26 @@ export default class SpaceView {
     else this.invalidate();
   }
 
-  storeChanged() {
-    this.measure();
-    this.renderBar();
-    this.invalidate();
+  // Turns the view by a key. True when the key was used.
+  key(ev) {
+    const v = this.view;
+    const turns = { ArrowLeft: { yaw: v.yaw - 15 }, ArrowRight: { yaw: v.yaw + 15 }, ArrowUp: { pitch: Math.min(80, v.pitch + 5) }, ArrowDown: { pitch: Math.max(15, v.pitch - 5) } };
+    if (!turns[ev.key]) return false;
+    this.set(turns[ev.key]);
+    return true;
+  }
+
+  turn(direction) {
+    this.set({ yaw: this.view.yaw + direction * TURN_STEP });
+  }
+
+  zoomBy(factor) {
+    this.zoom(this.view.zoom * factor);
+    this.settle();
+  }
+
+  fit() {
+    this.set({ zoom: 1 });
   }
 
   // --- Data ---
@@ -123,55 +129,41 @@ export default class SpaceView {
   }
 
   save() {
-    savePref("space", Object.fromEntries(SAVED.map((key) => [key, this.view[key]])));
+    savePref("space", pick(this.view, SAVED));
   }
 
   // A choice made in one step: saved and drawn in full.
   set(patch) {
     Object.assign(this.view, patch);
     this.save();
-    this.renderBar();
+    this.renderOptions();
     this.invalidate();
   }
 
-  // --- Toolbar ---
+  // --- Options ---
 
   slider(label, value, min, max, step, name) {
     const input = h("input", {
-      type: "range", min, max, step, value, "data-key": label,
+      type: "range", min, max, step, value, "data-key": name,
       oninput: (ev) => this.drag({ [name]: Number(ev.target.value) }),
       onchange: () => this.settle(),
     });
-    return h("label", { class: "sp-slider" }, label, input);
+    return h("label", { class: "sp-slider" }, h("span", null, label), input);
   }
 
-  renderBar() {
-    const plan = this.plan;
-    const floors = plan ? floorStack(plan).map((f) => f.floor) : [];
+  renderOptions() {
     const v = this.view;
-    if (v.floor && !floors.some((f) => f.id === v.floor)) v.floor = null;
-    const root = this.bar.getRootNode();
-    const focused = root.activeElement && this.bar.contains(root.activeElement) ? root.activeElement.getAttribute("data-key") : null;
-    const segment = (label, floor) => h("button", { class: "segment", type: "button", "data-key": `floor ${floor}`, "aria-pressed": String(v.floor === floor || floors.length === 1), onclick: () => this.set({ floor }) }, label);
+    const many = !this.host.scope.floor;
+    const key = this.options.getRootNode().activeElement?.getAttribute?.("data-key");
+    const had = key && this.options.contains(this.options.getRootNode().activeElement);
     replace(
-      this.bar,
-      h("div", { class: "segments flush", role: "group", "aria-label": "Floors" }, floors.length > 1 ? segment("All", null) : null, floors.map((f) => segment(f.name || "Floor", f.id))),
-      h(
-        "div",
-        { class: "sp-group" },
-        iconButton("mdi:rotate-left", "Turn left", () => this.set({ yaw: v.yaw - TURN_STEP }), { "data-key": "left" }),
-        iconButton("mdi:rotate-right", "Turn right", () => this.set({ yaw: v.yaw + TURN_STEP }), { "data-key": "right" }),
-        iconButton("mdi:fit-to-screen-outline", "Fit to view", () => this.set({ zoom: 1 }), { "data-key": "fit" }),
-      ),
+      this.options,
       this.slider("Tilt", v.pitch, 15, 80, 1, "pitch"),
-      floors.length > 1 && v.floor === null ? this.slider("Spread floors", this.explode, 0, Math.max(SPREAD_MAX, this.spread), 100, "explode") : null,
+      many ? this.slider("Spread floors", this.explode, 0, Math.max(SPREAD_MAX, this.spread), 100, "explode") : null,
       checkbox(v.cutaway, (cutaway) => this.set({ cutaway }), "Hide front walls", { "data-key": "cutaway" }),
-      checkbox(v.live, (live) => this.set({ live }), "Live", { "data-key": "live", "aria-label": "Show live device states" }),
-      checkbox(v.labels, (labels) => this.set({ labels }), "Labels", { "data-key": "labels", "aria-label": "Show room names" }),
+      checkbox(v.labels, (labels) => this.set({ labels }), "Room names", { "data-key": "labels" }),
     );
-
-    // The bar is rebuilt on every change, so hand the focus back.
-    if (focused) for (const el of this.bar.querySelectorAll("[data-key]")) if (el.getAttribute("data-key") === focused) el.focus();
+    if (had) this.options.querySelector(`[data-key="${key}"]`)?.focus();
   }
 
   // --- Drawing ---
@@ -184,11 +176,16 @@ export default class SpaceView {
     this.invalidate();
   }
 
-  // One step of a zoom. Only the viewBox moves until `settle`.
+  // One step of a zoom. Only the viewBox and the overlay move until `settle`.
   zoom(value) {
     this.view.zoom = clamp(value, 0.4, 8);
     const frame = this.plan ? this.frameFor(this.plan, this.drawOptions(1)) : null;
-    if (frame) this.svg.setAttribute("viewBox", `${frame.x} ${frame.y} ${frame.w} ${frame.h}`);
+    if (frame) {
+      this.svg.setAttribute("viewBox", `${frame.x} ${frame.y} ${frame.w} ${frame.h}`);
+      this.scale = frame.scale;
+      this.box = frame;
+      this.drawOverlay();
+    }
     this.stale = true;
   }
 
@@ -218,18 +215,20 @@ export default class SpaceView {
 
   drawOptions(scale) {
     const v = this.view;
+    const { floor, room } = this.host.scope;
     const hass = this.ctx.hass() || {};
     return {
       states: hass.states || {},
       catalogue: this.ctx.catalogue() || { kinds: [] },
-      live: v.live,
+      live: this.host.live,
       yaw: v.yaw,
       pitch: v.pitch,
-      floors: v.floor ? [v.floor] : null,
-      explode: v.floor ? 0 : this.explode,
+      floors: floor ? [floor] : null,
+      room,
+      explode: floor ? 0 : this.explode,
       cutaway: v.cutaway,
       labels: v.labels,
-      selection: new Set(),
+      selection: new Set(this.host.selection ? [this.host.selection.id] : []),
       dark: Boolean(hass.themes?.darkMode),
       fast: this.fast,
       scale,
@@ -258,7 +257,7 @@ export default class SpaceView {
   }
 
   draw() {
-    if (!this.el.isConnected) {
+    if (!this.stage.isConnected || this.stage.hidden) {
       this.stale = true;
       return;
     }
@@ -267,8 +266,9 @@ export default class SpaceView {
     this.empty.hidden = Boolean(frame);
     if (!frame) {
       this.root = null;
-      this.svg.replaceChildren();
-      replace(this.empty, "No rooms yet. Draw the house in the Plan tab, then come back here.", button("Open Plan", () => this.ctx.open("plan", {})));
+      this.scene.replaceChildren();
+      this.overlay.replaceChildren();
+      replace(this.empty, "No rooms here yet. Draw them in the Plan view.", button("Open Plan view", () => this.host.setMode("plan")));
       return;
     }
     const opts = this.drawOptions(frame.scale);
@@ -276,17 +276,44 @@ export default class SpaceView {
     this.svg.setAttribute("viewBox", `${frame.x} ${frame.y} ${frame.w} ${frame.h}`);
     try {
       this.root = drawSpace(plan, opts);
-      this.svg.replaceChildren(this.root);
+      this.scene.replaceChildren(this.root);
     } catch (err) {
       console.error("House Plan: drawing the 3D view failed", err);
       return;
     }
     this.scale = frame.scale;
+    this.box = frame;
     this.dark = opts.dark;
+    this.drawOverlay();
     if (this.fast) return;
     this.stale = false;
     this.watch(plan, opts);
     this.rover.refresh(hadFocus);
+  }
+
+  // How one floor meets the screen, or null when it is out of scope. Heights
+  // count from that floor.
+  //   place(x, y, z)   the point of the drawing where a plan point lands
+  //   ray(ev)          the plan points under the pointer, for `lib/placement.js`
+  lens(floorId) {
+    const opts = this.drawOptions(1);
+    const entry = floorStack(this.plan, opts).find(({ floor }) => floor.id === floorId);
+    if (!entry || !this.box) return null;
+    const projection = makeProjection(opts);
+    const [, drop] = projection.point(0, 0, entry.base);
+    return {
+      projection,
+      place: (x, y, z = 0) => projection.point(x, y, entry.base + z),
+      ray: ({ clientX, clientY }) => {
+        const rect = this.stage.getBoundingClientRect();
+        return projection.ray(this.box.x + (clientX - rect.left) / this.scale, this.box.y + (clientY - rect.top) / this.scale - drop);
+      },
+    };
+  }
+
+  drawOverlay() {
+    this.stage.classList.toggle("sp-place", this.host.tool === "item" && Boolean(this.host.armedKind));
+    replace(this.overlay, this.scale ? this.edit.marks() : null);
   }
 
   // Remembers the state object of every entity the drawing read, and which
@@ -316,8 +343,11 @@ export default class SpaceView {
 
   pointerDown(ev) {
     if (ev.target.closest && ev.target.closest(".sp-empty")) return;
+    this.stage.focus({ preventScroll: true });
     this.stage.setPointerCapture(ev.pointerId);
     this.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (this.pointers.size === 1 && this.edit.down(ev)) return;
+    if (this.edit.active) this.edit.up();
     this.gesture = { x: ev.clientX, y: ev.clientY, yaw: this.view.yaw, pitch: this.view.pitch, zoom: this.view.zoom, moved: false, target: ev.target, spread: this.fingers() };
   }
 
@@ -328,8 +358,10 @@ export default class SpaceView {
   }
 
   pointerMove(ev) {
-    if (!this.pointers.has(ev.pointerId) || !this.gesture) return;
+    if (!this.pointers.has(ev.pointerId)) return this.edit.hover(ev);
     this.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (this.edit.active) return this.edit.move(ev);
+    if (!this.gesture) return;
     const start = this.gesture;
     if (this.pointers.size >= 2) {
       start.moved = true;
@@ -347,14 +379,15 @@ export default class SpaceView {
     if (!this.pointers.has(ev.pointerId)) return;
     this.pointers.delete(ev.pointerId);
     this.stage.classList.remove("sp-drag");
+    if (this.edit.active) return this.edit.up(ev);
     const start = this.gesture;
     if (this.pointers.size) return;
     this.gesture = null;
     if (!start) return;
     if (start.moved) {
       this.settle();
-      this.renderBar();
-    } else if (ev.type === "pointerup") this.tap(start.target);
+      this.renderOptions();
+    } else if (ev.type === "pointerup") this.tap(start.target, ev);
   }
 
   wheel(ev) {
@@ -364,25 +397,12 @@ export default class SpaceView {
     this.settleTimer = setTimeout(() => this.settle(), SETTLE_MS);
   }
 
-  key(ev) {
-    const v = this.view;
-    const turns = { ArrowLeft: { yaw: v.yaw - 15 }, ArrowRight: { yaw: v.yaw + 15 }, ArrowUp: { pitch: Math.min(80, v.pitch + 5) }, ArrowDown: { pitch: Math.max(15, v.pitch - 5) } };
-    if (ev.target !== this.stage || !turns[ev.key]) return;
-    ev.preventDefault();
-    this.set(turns[ev.key]);
-  }
-
-  // Opens what was tapped: its entity when live, its place on the plan otherwise.
-  tap(target) {
-    const node = target && target.closest ? target.closest("[data-type='item'], [data-type='opening']") : null;
-    if (!node) return;
-    const id = node.getAttribute("data-id");
-    let found = null;
-    for (const floor of this.plan.floors) found ||= (floor.items || []).find((i) => i.id === id) || (floor.openings || []).find((o) => o.id === id);
-    if (!found) return;
-    if (this.view.live && found.entity_id) this.ctx.moreInfo(found.entity_id);
-    else this.ctx.open("plan", { select: id });
+  // Selects what was tapped, or opens the field of a tapped measurement.
+  tap(target, ev = null) {
+    if (ev && this.edit.tap(ev)) return;
+    const gap = target?.closest?.("[data-handle='gap']");
+    if (gap && ev) return this.host.openGap(gap.dataset.side, ev.clientX, ev.clientY);
+    const node = target?.closest?.("[data-type]");
+    this.host.select(node ? { type: node.getAttribute("data-type"), id: node.getAttribute("data-id") } : null);
   }
 }
-
-export { SpaceView };
