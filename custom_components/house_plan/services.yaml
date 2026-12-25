@@ -1,0 +1,225 @@
+get_plan:
+  fields:
+    floor:
+      example: Main floor
+      selector:
+        text:
+    resolved:
+      default: false
+      selector:
+        boolean:
+
+get_room:
+  fields:
+    area_id:
+      selector:
+        area:
+    room_id:
+      example: r_1a2b3c4d
+      selector:
+        text:
+
+get_items:
+  fields:
+    area_id:
+      selector:
+        area:
+    floor:
+      example: Main floor
+      selector:
+        text:
+    kind:
+      example: light.ceiling
+      selector:
+        text:
+    category:
+      selector:
+        select:
+          options:
+            - lighting
+            - control
+            - sensor
+            - climate
+            - media
+            - appliance
+            - furniture
+            - fixture
+            - structure
+    entity_id:
+      selector:
+        entity:
+
+locate:
+  fields:
+    entity_id:
+      selector:
+        entity:
+    device_id:
+      selector:
+        device:
+
+nearby:
+  fields:
+    entity_id:
+      selector:
+        entity:
+    position:
+      example: "[2400, 1800, 900]"
+      selector:
+        object:
+    floor:
+      example: Main floor
+      selector:
+        text:
+    radius:
+      example: 3000
+      selector:
+        number:
+          min: 0
+          max: 100000
+          unit_of_measurement: mm
+          mode: box
+    category:
+      example: lighting
+      selector:
+        text:
+
+get_lighting_layout:
+  fields:
+    area_id:
+      required: true
+      selector:
+        area:
+
+set_item:
+  fields:
+    id:
+      example: i_1a2b3c4d
+      selector:
+        text:
+    entity_id:
+      selector:
+        entity:
+    floor:
+      example: Main floor
+      selector:
+        text:
+    area_id:
+      selector:
+        area:
+    kind:
+      example: light.floor_lamp
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    position:
+      example: "[2400, 1800, 0]"
+      selector:
+        object:
+    rotation:
+      example: 90
+      selector:
+        number:
+          min: -360
+          max: 360
+          unit_of_measurement: "°"
+          mode: box
+    size:
+      example: "[350, 350, 1600]"
+      selector:
+        object:
+    device_id:
+      selector:
+        device:
+    entities:
+      example: '{"power": "sensor.example_power"}'
+      selector:
+        object:
+    light:
+      example: '{"pattern": "spot", "beam": 40, "tilt": 30, "reach": 3000}'
+      selector:
+        object:
+    path:
+      example: "[[0, 0, 900], [2000, 0, 900]]"
+      selector:
+        object:
+    strip:
+      example: '{"led_count": 120, "reversed": false, "segments": []}'
+      selector:
+        object:
+    links_floor:
+      example: f_1a2b3c4d
+      selector:
+        text:
+    model:
+      selector:
+        text:
+    notes:
+      selector:
+        text:
+          multiline: true
+    locked:
+      selector:
+        boolean:
+
+remove_item:
+  fields:
+    id:
+      example: i_1a2b3c4d
+      selector:
+        text:
+    entity_id:
+      selector:
+        entity:
+
+set_room:
+  fields:
+    id:
+      example: r_1a2b3c4d
+      selector:
+        text:
+    area_id:
+      selector:
+        area:
+    floor:
+      example: Main floor
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    polygon:
+      example: "[[0, 0], [4000, 0], [4000, 3000], [0, 3000]]"
+      selector:
+        object:
+    ceiling_height:
+      example: 2440
+      selector:
+        number:
+          min: 1500
+          max: 6000
+          unit_of_measurement: mm
+          mode: box
+
+remove_room:
+  fields:
+    id:
+      example: r_1a2b3c4d
+      selector:
+        text:
+    area_id:
+      selector:
+        area:
+
+import_plan:
+  fields:
+    plan:
+      required: true
+      selector:
+        object:
+    dry_run:
+      default: false
+      selector:
+        boolean:

@@ -1,0 +1,726 @@
+// Edits to the plan document. No DOM here: each function changes the plan it
+// is given. `history.js` wraps those changes with undo and redo, and
+// `validate.js` holds the limits and the checks.
+
+import * as geo from "./geometry.js";
+import { LIMITS, OPENING_DEFAULTS, SETTINGS, clamp, polygonProblem } from "./validate.js";
+
+export { PlanStore } from "./history.js";
+export { arrange, freeSpot, starter, starterCount } from "./layout.js";
+export { LIMITS, OPENING_DEFAULTS, SETTINGS, normalisePlan, polygonProblem, validatePlan } from "./validate.js";
+
+const MIN_OPENING = 200;
+const MIN_ROOM_SIDE = 10;
+const FLOOR_GAP = 300;
+const COPY_SHIFT = 300;
+
+export const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+
+// --- Ids ---
+
+function* everyId(plan) {
+  for (const floor of plan.floors || []) {
+    yield floor.id;
+    for (const room of floor.rooms || []) {
+      yield room.id;
+      for (const zone of room.zones || []) yield zone.id;
+    }
+    for (const opening of floor.openings || []) yield opening.id;
+    for (const item of floor.items || []) yield item.id;
+  }
+}
+
+// A short random id with the type's prefix (`f_`, `r_`, `z_`, `o_`, `i_`), unused in the plan.
+
+export function newId(prefix, plan, random = Math.random) {
+  const used = new Set(plan ? everyId(plan) : []);
+  for (;;) {
+    const id = `${prefix}_${Math.floor(random() * 36 ** 8).toString(36).padStart(8, "0")}`;
+    if (!used.has(id)) return id;
+  }
+}
+
+// --- Lookups ---
+
+export function emptyPlan() {
+  return { schema: 1, revision: 0, settings: { ...SETTINGS }, floors: [] };
+}
+
+export const findFloor = (plan, floorId) => plan.floors.find((f) => f.id === floorId) || null;
+export const findRoom = (floor, roomId) => floor?.rooms.find((r) => r.id === roomId) || null;
+export const findItem = (floor, itemId) => floor?.items.find((i) => i.id === itemId) || null;
+export const findOpening = (floor, openingId) => floor?.openings.find((o) => o.id === openingId) || null;
+
+// Where an id lives: `{ type, floor, room?, object }`, or null.
+
+export function locate(plan, id) {
+  for (const floor of plan.floors) {
+    if (floor.id === id) return { type: "floor", floor, object: floor };
+    for (const room of floor.rooms) {
+      if (room.id === id) return { type: "room", floor, room, object: room };
+      const zone = (room.zones || []).find((z) => z.id === id);
+      if (zone) return { type: "zone", floor, room, object: zone };
+    }
+    const opening = findOpening(floor, id);
+    if (opening) return { type: "opening", floor, object: opening };
+    const item = findItem(floor, id);
+    if (item) return { type: "item", floor, object: item };
+  }
+  return null;
+}
+
+export function ceilingAt(plan, floor, pt) {
+  const room = pt ? geo.roomAt(floor, pt) : null;
+  return room?.ceiling_height ?? floor?.ceiling_height ?? plan.settings.ceiling_height;
+}
+
+// --- Floors ---
+
+export function addFloor(plan, props = {}) {
+  const levels = plan.floors.map((f) => f.level);
+  const level = props.level ?? (levels.length ? Math.max(...levels) + 1 : 0);
+  const ceiling = props.ceiling_height ?? plan.settings.ceiling_height;
+  const floor = {
+    id: newId("f", plan),
+    name: props.name || (level === 0 ? "Ground floor" : level < 0 ? "Basement" : `Floor ${level + 1}`),
+    ha_floor_id: props.ha_floor_id ?? null,
+    level,
+    elevation: props.elevation ?? level * (plan.settings.ceiling_height + FLOOR_GAP),
+    ceiling_height: ceiling,
+    rooms: [],
+    openings: [],
+    items: [],
+  };
+  plan.floors.push(floor);
+  sortFloors(plan);
+  return floor;
+}
+
+export function sortFloors(plan) {
+  plan.floors.sort((a, b) => a.level - b.level);
+}
+
+export function updateFloor(plan, floorId, patch) {
+  const floor = findFloor(plan, floorId);
+  if (!floor) return null;
+  Object.assign(floor, patch);
+  sortFloors(plan);
+  return floor;
+}
+
+// Removes the floor and clears stairs that led to it.
+
+export function removeFloor(plan, floorId) {
+  plan.floors = plan.floors.filter((f) => f.id !== floorId);
+  for (const floor of plan.floors) {
+    for (const item of floor.items) if (item.links_floor === floorId) item.links_floor = null;
+  }
+}
+
+// Swaps level and elevation with the floor above (`step` 1) or below (-1).
+
+export function reorderFloor(plan, floorId, step) {
+  sortFloors(plan);
+  const at = plan.floors.findIndex((f) => f.id === floorId);
+  const other = plan.floors[at + step];
+  if (at < 0 || !other) return false;
+  const floor = plan.floors[at];
+  [floor.level, other.level] = [other.level, floor.level];
+  [floor.elevation, other.elevation] = [other.elevation, floor.elevation];
+  sortFloors(plan);
+  return true;
+}
+
+// --- Rooms ---
+
+export function rectPolygon(a, b) {
+  const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
+  const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+
+// Four corners that sit on the corners of their own bounding box.
+
+export function isRectangle(polygon) {
+  if (polygon?.length !== 4) return false;
+  const box = geo.bbox(polygon);
+  const near = (value, low, size) => Math.abs(value - low) < 1 || Math.abs(value - low - size) < 1;
+  const onCorner = (p) => near(p[0], box.x, box.w) && near(p[1], box.y, box.h);
+  return box.w > 0 && box.h > 0 && polygon.every(onCorner) && geo.polygonArea(polygon) > box.w * box.h - 1;
+}
+
+// Rounds the points and drops a point that repeats its neighbour.
+
+export function cleanPolygon(polygon) {
+  const out = [];
+  for (const p of polygon.map(geo.roundPoint)) {
+    if (!out.length || !geo.samePoint(out[out.length - 1], p, 0)) out.push(p);
+  }
+  if (out.length > 1 && geo.samePoint(out[0], out[out.length - 1], 0)) out.pop();
+  return out;
+}
+
+export function addRoom(plan, floorId, polygon, props = {}) {
+  const floor = findFloor(plan, floorId);
+  const room = {
+    id: newId("r", plan),
+    name: props.name || `Room ${floor.rooms.length + 1}`,
+    area_id: props.area_id ?? null,
+    polygon: cleanPolygon(polygon),
+    ceiling_height: props.ceiling_height ?? null,
+    zones: [],
+  };
+  floor.rooms.push(room);
+  return room;
+}
+
+export function updateRoom(floor, roomId, patch) {
+  const room = findRoom(floor, roomId);
+  if (room) Object.assign(room, patch);
+  return room;
+}
+
+const shiftPoints = (points, dx, dy) => points.map((p) => [Math.round(p[0] + dx), Math.round(p[1] + dy), ...p.slice(2)]);
+
+function shiftItem(item, dx, dy) {
+  item.position = [Math.round(item.position[0] + dx), Math.round(item.position[1] + dy), item.position[2]];
+  if (item.path) item.path = shiftPoints(item.path, dx, dy);
+}
+
+// Moves a room with its zones, the items inside it and the openings on its
+// own walls. An opening on a wall shared with a room that stays keeps its
+// place on that room's wall. The answer lists openings left on no wall, which
+// are removed.
+
+export function moveRoom(floor, roomId, dx, dy) {
+  return moveRooms(floor, [roomId], dx, dy);
+}
+
+// Moves several rooms together. An opening moves when every room it sits on moves.
+
+export function moveRooms(floor, roomIds, dx, dy) {
+  const moving = floor.rooms.filter((room) => roomIds.includes(room.id));
+  if (!moving.length || (!dx && !dy)) return [];
+  const ids = new Set(moving.map((room) => room.id));
+  const inside = floor.items.filter((item) => ids.has(geo.roomAt(floor, item.position)?.id));
+  const riding = [];
+  const staying = [];
+  for (const opening of floor.openings) {
+    const rooms = geo.openingRooms(floor, opening);
+    if (!rooms.some((id) => ids.has(id))) continue;
+    (rooms.every((id) => ids.has(id)) ? riding : staying).push(opening);
+  }
+  for (const room of moving) {
+    room.polygon = shiftPoints(room.polygon, dx, dy);
+    for (const zone of room.zones) zone.polygon = shiftPoints(zone.polygon, dx, dy);
+  }
+  for (const opening of riding) [opening.a, opening.b] = [geo.add(opening.a, [dx, dy]), geo.add(opening.b, [dx, dy])];
+  for (const item of inside) shiftItem(item, dx, dy);
+  const lost = staying.filter((opening) => !reclamp(floor, opening));
+  floor.openings = floor.openings.filter((opening) => !lost.includes(opening));
+  return lost;
+}
+
+// Fits an opening to the wall still under it. False when no wall is left there.
+
+function reclamp(floor, opening) {
+  const mid = geo.midpoint(opening.a, opening.b);
+  const walls = geo.roomEdges(floor).filter((wall) => geo.onEdge(opening, mid, wall.a, wall.b));
+  const under = geo.nearestWall(mid, walls);
+  const span = under && seatOpening(under.wall, mid, geo.distance(opening.a, opening.b));
+  if (!span) return false;
+  setSpan(opening, span);
+  return true;
+}
+
+// Puts an opening on a span, keeping the direction it ran in.
+
+function setSpan(opening, span) {
+  const forward = geo.dot(geo.sub(span.b, span.a), geo.sub(opening.b, opening.a)) >= 0;
+  [opening.a, opening.b] = forward ? [span.a, span.b] : [span.b, span.a];
+}
+
+// Each opening's seat: the room edges it lies on, and how far along.
+
+function seats(floor) {
+  const out = new Map();
+  for (const opening of floor.openings) {
+    const mid = geo.midpoint(opening.a, opening.b);
+    const list = [];
+    for (const room of floor.rooms) {
+      room.polygon.forEach((a, index) => {
+        const b = room.polygon[(index + 1) % room.polygon.length];
+        if (!geo.onEdge(opening, mid, a, b)) return;
+        const along = geo.sub(b, a);
+        list.push({
+          room: room.id,
+          index,
+          offset: geo.projectParam(mid, a, b) * geo.length(along),
+          forward: geo.dot(along, geo.sub(opening.b, opening.a)) >= 0,
+          was: [a, b],
+        });
+      });
+    }
+    out.set(opening.id, list);
+  }
+  return out;
+}
+
+// Puts each opening back on an edge that moved, at the same distance from the edge's start.
+
+function reseat(floor, before) {
+  for (const opening of floor.openings) {
+    for (const seat of before.get(opening.id) || []) {
+      const polygon = findRoom(floor, seat.room)?.polygon;
+      if (!polygon || seat.index >= polygon.length) continue;
+      const [a, b] = [polygon[seat.index], polygon[(seat.index + 1) % polygon.length]];
+      if (geo.samePoint(a, seat.was[0], 0) && geo.samePoint(b, seat.was[1], 0)) continue;
+      const width = geo.distance(opening.a, opening.b);
+      const len = geo.distance(a, b);
+      const at = geo.add(a, geo.scale(geo.sub(b, a), len ? seat.offset / len : 0));
+      const placed = seatOpening({ a, b }, at, width);
+      if (!placed) continue;
+      [opening.a, opening.b] = seat.forward ? [placed.a, placed.b] : [placed.b, placed.a];
+      break;
+    }
+  }
+}
+
+// Runs a reshaping change. When it leaves any room with a shape the backend
+// would refuse, every room and opening goes back and the answer is false.
+
+function guarded(floor, change) {
+  const rooms = floor.rooms.map((r) => r.polygon.map((p) => [...p]));
+  const openings = floor.openings.map((o) => [o.a, o.b]);
+  change();
+  if (floor.rooms.every((r) => !polygonProblem(r.polygon))) return true;
+  floor.rooms.forEach((r, i) => (r.polygon = rooms[i]));
+  floor.openings.forEach((o, i) => ([o.a, o.b] = openings[i]));
+  return false;
+}
+
+// Moves one corner. With `shared`, corners of other rooms at the same spot follow.
+
+export function moveVertex(floor, roomId, index, to, options) {
+  return guarded(floor, () => shiftVertex(floor, roomId, index, to, options));
+}
+
+function shiftVertex(floor, roomId, index, to, { shared = true } = {}) {
+  const room = findRoom(floor, roomId);
+  if (!room?.polygon[index]) return;
+  const before = seats(floor);
+  const from = room.polygon[index];
+  const target = geo.roundPoint(to);
+  room.polygon[index] = target;
+  if (shared) {
+    for (const other of floor.rooms) {
+      if (other === room) continue;
+      other.polygon = other.polygon.map((p) => (geo.samePoint(p, from) ? [...target] : p));
+    }
+  }
+  reseat(floor, before);
+}
+
+// Moves one edge by a delta. With `shared`, edges of other rooms that lie on
+// it and overlap it follow.
+
+export function moveEdge(floor, roomId, index, delta, options) {
+  return guarded(floor, () => shiftEdge(floor, roomId, index, delta, options));
+}
+
+function shiftEdge(floor, roomId, index, delta, { shared = true } = {}) {
+  const room = findRoom(floor, roomId);
+  const n = room?.polygon.length;
+  if (!n || index >= n) return;
+  const before = seats(floor);
+  const [a, b] = [room.polygon[index], room.polygon[(index + 1) % n]];
+  const len = geo.distance(a, b);
+  const moves = [];
+  if (shared && len > 0) {
+    for (const other of floor.rooms) {
+      if (other === room) continue;
+      other.polygon.forEach((p, i) => {
+        const q = other.polygon[(i + 1) % other.polygon.length];
+        const onLine = (pt) => Math.abs(geo.cross(geo.sub(b, a), geo.sub(pt, a))) / len <= geo.EPS;
+        if (!onLine(p) || !onLine(q)) return;
+        const [t0, t1] = [geo.projectParam(p, a, b), geo.projectParam(q, a, b)].sort((x, y) => x - y);
+        const shares = (Math.min(t1, 1) - Math.max(t0, 0)) * len > geo.EPS;
+        if (shares) moves.push([other, i], [other, (i + 1) % other.polygon.length]);
+      });
+    }
+  }
+  moves.push([room, index], [room, (index + 1) % n]);
+  const done = new Set();
+  for (const [target, i] of moves) {
+    const key = `${target.id}:${i}`;
+    if (done.has(key)) continue;
+    done.add(key);
+    target.polygon[i] = geo.roundPoint(geo.add(target.polygon[i], delta));
+  }
+  reseat(floor, before);
+}
+
+// Adds a corner on an edge and answers with its index, or -1 when the shape
+// would break. Without a point the corner lands on the edge's middle.
+// Openings keep their place.
+
+export function insertPoint(floor, roomId, edgeIndex, pt = null) {
+  const room = findRoom(floor, roomId);
+  const n = room?.polygon.length;
+  if (!n || !(edgeIndex >= 0 && edgeIndex < n)) return -1;
+  const at = geo.roundPoint(pt || geo.midpoint(room.polygon[edgeIndex], room.polygon[(edgeIndex + 1) % n]));
+  const next = [...room.polygon.slice(0, edgeIndex + 1), at, ...room.polygon.slice(edgeIndex + 1)];
+  if (polygonProblem(next)) return -1;
+  room.polygon = next;
+  return edgeIndex + 1;
+}
+
+// The index of the room's longest edge.
+
+export function longestEdge(room) {
+  let best = 0;
+  let bestLen = -1;
+  geo.edges(room.polygon).forEach(([a, b], index) => {
+    const len = geo.distance(a, b);
+    if (len > bestLen) [best, bestLen] = [index, len];
+  });
+  return best;
+}
+
+// Removes a corner. A room keeps at least three.
+
+export function removePoint(floor, roomId, index) {
+  const room = findRoom(floor, roomId);
+  if (!room || room.polygon.length <= 3) return false;
+  const kept = room.polygon.filter((_, i) => i !== index);
+  if (polygonProblem(kept)) return false;
+  room.polygon = kept;
+  dropLooseOpenings(floor);
+  return true;
+}
+
+// Sets a rectangle's width and depth, holding its top-left corner.
+
+export function setRectSize(floor, roomId, width, depth) {
+  const room = findRoom(floor, roomId);
+  if (!room || !isRectangle(room.polygon)) return false;
+  const before = seats(floor);
+  const box = geo.bbox(room.polygon);
+  const [w, d] = [Math.max(MIN_ROOM_SIDE, Math.round(width)), Math.max(MIN_ROOM_SIDE, Math.round(depth))];
+  const left = (x) => Math.abs(x - box.x) < 1;
+  const top = (y) => Math.abs(y - box.y) < 1;
+  room.polygon = room.polygon.map(([x, y]) => [left(x) ? box.x : box.x + w, top(y) ? box.y : box.y + d]);
+  reseat(floor, before);
+  return true;
+}
+
+function dropLooseOpenings(floor) {
+  floor.openings = floor.openings.filter((o) => geo.openingRooms(floor, o).length > 0);
+}
+
+// Removes the room and openings left on no wall. Its items stay on the floor.
+
+export function deleteRoom(floor, roomId) {
+  floor.rooms = floor.rooms.filter((r) => r.id !== roomId);
+  dropLooseOpenings(floor);
+}
+
+// --- Zones ---
+
+export function addZone(plan, floor, roomId, polygon, name) {
+  const room = findRoom(floor, roomId);
+  if (!room) return null;
+  const zone = { id: newId("z", plan), name: name || `Zone ${room.zones.length + 1}`, polygon: cleanPolygon(polygon) };
+  room.zones.push(zone);
+  return zone;
+}
+
+export function moveZone(floor, roomId, zoneId, dx, dy) {
+  const zone = findRoom(floor, roomId)?.zones.find((z) => z.id === zoneId);
+  if (zone) zone.polygon = shiftPoints(zone.polygon, dx, dy);
+}
+
+// Moves one corner of a zone, unless the zone's shape would break.
+
+export function moveZoneVertex(floor, roomId, zoneId, index, to) {
+  const zone = findRoom(floor, roomId)?.zones.find((z) => z.id === zoneId);
+  if (!zone?.polygon[index]) return false;
+  const next = zone.polygon.map((p, i) => (i === index ? geo.roundPoint(to) : p));
+  if (polygonProblem(next)) return false;
+  zone.polygon = next;
+  return true;
+}
+
+export function deleteZone(floor, roomId, zoneId) {
+  const room = findRoom(floor, roomId);
+  if (room) room.zones = room.zones.filter((z) => z.id !== zoneId);
+}
+
+// --- Openings ---
+
+// A span of `width` on the wall, centred as near `at` as its ends allow.
+// Null when the wall is too short for any opening.
+
+export function seatOpening(wall, at, width) {
+  const len = geo.distance(wall.a, wall.b);
+  if (len < MIN_OPENING) return null;
+  const w = Math.min(Math.max(MIN_OPENING, width), len);
+  const centre = Math.min(len - w / 2, Math.max(w / 2, geo.projectParam(at, wall.a, wall.b) * len));
+  const unit = geo.scale(geo.sub(wall.b, wall.a), 1 / len);
+  return {
+    a: geo.roundPoint(geo.add(wall.a, geo.scale(unit, centre - w / 2))),
+    b: geo.roundPoint(geo.add(wall.a, geo.scale(unit, centre + w / 2))),
+  };
+}
+
+// The room edge under a point, as `{ a, b, d }` with its distance. Derived
+// walls are cut at shared parts, so this reads whole room edges: an opening
+// may slide along all of the edge it sits on.
+
+export function wallUnder(floor, pt, reach = Infinity) {
+  const hit = geo.nearestWall(pt, geo.roomEdges(floor), reach);
+  return hit ? { a: hit.wall.a, b: hit.wall.b, d: hit.distance } : null;
+}
+
+export function addOpening(plan, floorId, kind, at, props = {}) {
+  const floor = findFloor(plan, floorId);
+  const defaults = OPENING_DEFAULTS[kind] || OPENING_DEFAULTS.door;
+  const wall = props.wall || wallUnder(floor, at);
+  const span = wall && seatOpening(wall, at, props.width ?? defaults.width);
+  if (!span) return null;
+  const opening = {
+    id: newId("o", plan),
+    kind,
+    name: props.name || "",
+    ...span,
+    height: props.height ?? defaults.height,
+    sill: props.sill ?? defaults.sill,
+    hinge: props.hinge || "a",
+    swing: props.swing ?? 1,
+    entity_id: props.entity_id ?? null,
+  };
+  floor.openings.push(opening);
+  return opening;
+}
+
+// Slides the opening to the wall nearest the point, keeping its width.
+
+export function moveOpening(floor, openingId, at) {
+  const opening = findOpening(floor, openingId);
+  const wall = opening && wallUnder(floor, at);
+  const span = wall && seatOpening(wall, at, geo.distance(opening.a, opening.b));
+  if (!span) return false;
+  setSpan(opening, span);
+  return true;
+}
+
+export function setOpeningWidth(floor, openingId, width) {
+  const opening = findOpening(floor, openingId);
+  if (!opening) return false;
+  const mid = geo.midpoint(opening.a, opening.b);
+  const loose = { a: opening.a, b: geo.add(opening.a, geo.scale(geo.sub(opening.b, opening.a), 1e3)) };
+  const span = seatOpening(wallUnder(floor, mid, geo.OPENING_REACH) || loose, mid, width);
+  if (!span) return false;
+  setSpan(opening, span);
+  return true;
+}
+
+// Drags one end (`a` or `b`) along the wall; the other end stays.
+
+export function setOpeningEnd(floor, openingId, end, at) {
+  const opening = findOpening(floor, openingId);
+  if (!opening) return false;
+  const wall = wallUnder(floor, geo.midpoint(opening.a, opening.b), geo.OPENING_REACH);
+  if (!wall) return false;
+  const len = geo.distance(wall.a, wall.b);
+  const fixed = end === "a" ? opening.b : opening.a;
+  const t = Math.min(1, Math.max(0, geo.projectParam(at, wall.a, wall.b)));
+  const moved = geo.roundPoint(geo.add(wall.a, geo.scale(geo.sub(wall.b, wall.a), t)));
+  if (geo.distance(moved, fixed) < MIN_OPENING || len < MIN_OPENING) return false;
+  opening[end === "a" ? "a" : "b"] = moved;
+  return true;
+}
+
+// Swaps the hinge to the other end, or the leaf to the other side of the wall.
+
+export function flipOpening(floor, openingId, what) {
+  const opening = findOpening(floor, openingId);
+  if (!opening) return;
+  if (what === "hinge") opening.hinge = opening.hinge === "a" ? "b" : "a";
+  else opening.swing = opening.swing === 1 ? -1 : 1;
+}
+
+export function updateOpening(floor, openingId, patch) {
+  const opening = findOpening(floor, openingId);
+  if (!opening) return null;
+  Object.assign(opening, patch);
+  if (patch.kind) {
+    const defaults = OPENING_DEFAULTS[patch.kind];
+    if (patch.kind !== "window") opening.sill = 0;
+    else if (!opening.sill) [opening.sill, opening.height] = [defaults.sill, defaults.height];
+  }
+  return opening;
+}
+
+export function deleteOpening(floor, openingId) {
+  floor.openings = floor.openings.filter((o) => o.id !== openingId);
+}
+
+// --- Items ---
+
+// The default underside height: floor 0, ceiling hangs from the ceiling,
+// wall and surface kinds use their own `z`.
+
+export function mountZ(kind, height, ceiling) {
+  if (kind?.mount === "ceiling") return Math.max(0, ceiling - height);
+  return kind?.z ?? 0;
+}
+
+const DEFAULT_STRIP = { led_count: 60, reversed: false, segments: [] };
+
+export function addItem(plan, floorId, kind, at, props = {}) {
+  const floor = findFloor(plan, floorId);
+  const size = [...(props.size || kind.size || [300, 300, 300])];
+  const z = props.z ?? mountZ(kind, size[2], ceilingAt(plan, floor, at));
+  const [x, y] = geo.roundPoint(at);
+  const item = {
+    id: newId("i", plan),
+    kind: kind.id,
+    name: props.name || kind.label || kind.id,
+    position: [x, y, Math.round(z)],
+    rotation: props.rotation ?? 0,
+    size,
+    entity_id: props.entity_id ?? null,
+    device_id: props.device_id ?? null,
+    entities: { ...(props.entities || {}) },
+    light: kind.light ? { ...kind.light } : null,
+    path: null,
+    strip: null,
+    links_floor: null,
+    model: props.model || "",
+    notes: "",
+    locked: false,
+  };
+  if (kind.linear) {
+    item.strip = clone(DEFAULT_STRIP);
+    setStripPath(item, props.path || [[x - size[0] / 2, y, z], [x + size[0] / 2, y, z]]);
+  }
+  floor.items.push(item);
+  return item;
+}
+
+export function moveItem(floor, itemId, dx, dy) {
+  const item = findItem(floor, itemId);
+  if (item) shiftItem(item, Math.round(dx), Math.round(dy));
+}
+
+// Sets x, y or z; a strip's path moves with it.
+
+export function setItemPosition(floor, itemId, position) {
+  const item = findItem(floor, itemId);
+  if (!item) return;
+  const [dx, dy, dz] = [0, 1, 2].map((i) => Math.round(position[i] ?? item.position[i]) - item.position[i]);
+  item.position = [item.position[0] + dx, item.position[1] + dy, item.position[2] + dz];
+  if (item.path) item.path = item.path.map((p) => [p[0] + dx, p[1] + dy, (p[2] || 0) + dz]);
+}
+
+export function rotateItem(floor, itemId, rotation) {
+  const item = findItem(floor, itemId);
+  if (!item) return;
+  const next = ((Math.round(rotation) % 360) + 360) % 360;
+  if (item.path) {
+    const c = [item.position[0], item.position[1]];
+    item.path = item.path.map((p) => [...geo.roundPoint(geo.rotate(p, next - item.rotation, c)), p[2] || 0]);
+  }
+  item.rotation = next;
+}
+
+// Sets width, depth or height, kept within what the backend accepts.
+
+export function resizeItem(floor, itemId, size) {
+  const item = findItem(floor, itemId);
+  if (item) item.size = [0, 1, 2].map((i) => clamp(Math.round(size[i] ?? item.size[i]), LIMITS.itemSize));
+}
+
+export function updateItem(floor, itemId, patch) {
+  const item = findItem(floor, itemId);
+  if (item) Object.assign(item, patch);
+  return item;
+}
+
+// Changes the kind and takes the new kind's size, height and light.
+
+export function setItemKind(plan, floor, itemId, kind) {
+  const item = findItem(floor, itemId);
+  if (!item) return;
+  const wasLinear = Boolean(item.path);
+  item.kind = kind.id;
+  item.size = [...kind.size];
+  item.light = kind.light ? { ...kind.light } : null;
+  item.position[2] = Math.round(mountZ(kind, kind.size[2], ceilingAt(plan, floor, item.position)));
+  if (kind.linear && !wasLinear) {
+    item.strip = clone(DEFAULT_STRIP);
+    const [x, y, z] = item.position;
+    setStripPath(item, [[x - kind.size[0] / 2, y, z], [x + kind.size[0] / 2, y, z]]);
+  } else if (!kind.linear) {
+    item.path = null;
+    item.strip = null;
+  }
+}
+
+export function deleteItem(floor, itemId) {
+  floor.items = floor.items.filter((i) => i.id !== itemId);
+}
+
+// Stores a strip's path and derives its centre, lowest height and length.
+
+export function setStripPath(item, path) {
+  item.path = path.map((p) => [Math.round(p[0]), Math.round(p[1]), Math.round(p[2] ?? item.position[2] ?? 0)]);
+  const box = geo.bbox(item.path);
+  item.position = [Math.round(box.x + box.w / 2), Math.round(box.y + box.h / 2), Math.min(...item.path.map((p) => p[2]))];
+  item.size = [clamp(Math.round(geo.pathLength(item.path)), LIMITS.linearLength), item.size[1], item.size[2]];
+  item.rotation = 0;
+}
+
+// --- Duplicate ---
+
+// Copies an item or a room on the same floor. A copied item drops its
+// entity links; a copied room lands beside the original without an area.
+
+export function duplicate(plan, floorId, id) {
+  const found = locate(plan, id);
+  const floor = findFloor(plan, floorId);
+  if (!found || !floor) return null;
+  if (found.type === "item") {
+    const copy = { ...clone(found.object), id: newId("i", plan), entity_id: null, device_id: null, entities: {} };
+    if (copy.strip) copy.strip.segments = copy.strip.segments.map((s) => ({ ...s, entity_id: null }));
+    shiftItem(copy, COPY_SHIFT, COPY_SHIFT);
+    floor.items.push(copy);
+    return copy;
+  }
+  if (found.type === "room") {
+    const box = geo.bbox(found.object.polygon);
+    const name = `${found.object.name} copy`;
+    const copy = { ...clone(found.object), id: newId("r", plan), name, area_id: null, zones: [] };
+    copy.polygon = shiftPoints(copy.polygon, box.w, 0);
+    floor.rooms.push(copy);
+    for (const zone of found.object.zones) addZone(plan, floor, copy.id, shiftPoints(zone.polygon, box.w, 0), zone.name);
+    return copy;
+  }
+  return null;
+}
+
+// --- Before saving ---
+
+// A copy fit to send: the given revision, and no entity role left empty.
+
+export function savable(plan, revision) {
+  const out = clone(plan);
+  out.revision = revision;
+  for (const floor of out.floors) {
+    for (const item of floor.items) {
+      item.entities = Object.fromEntries(Object.entries(item.entities || {}).filter(([, entity]) => entity));
+    }
+  }
+  return out;
+}

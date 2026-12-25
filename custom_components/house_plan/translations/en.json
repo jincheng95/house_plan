@@ -1,0 +1,297 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Set up House Plan. Draw the house afterwards in the House Plan panel."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "House Plan is already set up."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "House Plan is not loaded."
+    },
+    "corrupt_plan": {
+      "message": "The stored plan failed validation ({error}). Restore a backup, or remove the integration, add it again and import an export."
+    },
+    "not_found": {
+      "message": "The plan has no {what} for {ref}."
+    },
+    "needs_target": {
+      "message": "Name one of {keys}."
+    },
+    "needs_polygon": {
+      "message": "A new room needs a polygon."
+    },
+    "no_floor": {
+      "message": "The plan has no floor yet. Add one in the House Plan panel first."
+    },
+    "invalid_plan": {
+      "message": "The plan would not be valid: {error}"
+    }
+  },
+  "issues": {
+    "corrupt_plan": {
+      "title": "House Plan failed to load its plan",
+      "description": "The stored plan failed validation, so House Plan did not start.\n\n{error}\n\nRestore a backup and reload the integration. Or remove the integration, which deletes the stored plan, add it again and import a plan export."
+    }
+  },
+  "services": {
+    "get_plan": {
+      "name": "Get plan",
+      "description": "Returns the plan and its revision.",
+      "fields": {
+        "floor": {
+          "name": "Floor",
+          "description": "Return this floor only. Takes a floor id, a Home Assistant floor id, a floor name or a level number."
+        },
+        "resolved": {
+          "name": "Resolved",
+          "description": "Add derived data: walls, room sizes and neighbours, and each item's room, zone and height."
+        }
+      }
+    },
+    "get_room": {
+      "name": "Get room",
+      "description": "Returns one room with its polygon, size, walls, openings, zones, items and neighbours.",
+      "fields": {
+        "area_id": {
+          "name": "Area",
+          "description": "The Home Assistant area the room is linked to."
+        },
+        "room_id": {
+          "name": "Room id",
+          "description": "The room's id in the plan. It wins over the area."
+        }
+      }
+    },
+    "get_items": {
+      "name": "Get items",
+      "description": "Returns the items that pass every filter given, each with its room, zone and height.",
+      "fields": {
+        "area_id": {
+          "name": "Area",
+          "description": "Items in rooms linked to this area."
+        },
+        "floor": {
+          "name": "Floor",
+          "description": "Items on this floor. Takes a floor id, a Home Assistant floor id, a floor name or a level number."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "Items of this catalogue kind."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Items of this catalogue category."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "Items that stand for this entity."
+        }
+      }
+    },
+    "locate": {
+      "name": "Locate",
+      "description": "Returns where an entity or device is: floor, room, zone, position, and position as fractions of the room.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity",
+          "description": "The entity to find."
+        },
+        "device_id": {
+          "name": "Device",
+          "description": "The device to find, when no entity is given."
+        }
+      }
+    },
+    "nearby": {
+      "name": "Nearby",
+      "description": "Returns the items around an entity or a point, nearest first, with the distance to each.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity",
+          "description": "Measure from the item that stands for this entity."
+        },
+        "position": {
+          "name": "Position",
+          "description": "Measure from this point, as x, y and optional height in millimetres."
+        },
+        "floor": {
+          "name": "Floor",
+          "description": "The floor the position is on. The first floor when left out."
+        },
+        "radius": {
+          "name": "Radius",
+          "description": "Leave out items farther than this."
+        },
+        "category": {
+          "name": "Category",
+          "description": "Items of this catalogue category only."
+        }
+      }
+    },
+    "get_lighting_layout": {
+      "name": "Get lighting layout",
+      "description": "Returns every light in an area's room in one frame: position, aim, light pattern and strip path, with the room's size and openings, the distance between every two fixtures, and where the room's furniture stands.",
+      "fields": {
+        "area_id": {
+          "name": "Area",
+          "description": "The Home Assistant area the room is linked to."
+        }
+      }
+    },
+    "set_item": {
+      "name": "Set item",
+      "description": "Places a new item or updates one. An entity that is not placed yet gets a suggested kind, the room of its area and catalogue defaults.",
+      "fields": {
+        "id": {
+          "name": "Item id",
+          "description": "The item to update."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "The item's main entity. Without an item id it finds the item to update, or places a new one."
+        },
+        "floor": {
+          "name": "Floor",
+          "description": "The floor to put the item on."
+        },
+        "area_id": {
+          "name": "Area",
+          "description": "Put the item in the room linked to this area."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "The catalogue kind. Alone, it places a new item with no entity."
+        },
+        "name": {
+          "name": "Name",
+          "description": "The item's name."
+        },
+        "position": {
+          "name": "Position",
+          "description": "The centre of the item as x, y and optional height of its underside, in millimetres."
+        },
+        "rotation": {
+          "name": "Rotation",
+          "description": "Degrees clockwise. At 0 the item's front faces down the plan."
+        },
+        "size": {
+          "name": "Size",
+          "description": "Width, depth and height in millimetres."
+        },
+        "device_id": {
+          "name": "Device",
+          "description": "The Home Assistant device the item stands for."
+        },
+        "entities": {
+          "name": "Extra entities",
+          "description": "Entities by role, such as door, power or lock."
+        },
+        "light": {
+          "name": "Light",
+          "description": "Pattern, beam angle, tilt from straight down and reach."
+        },
+        "path": {
+          "name": "Path",
+          "description": "The points a strip or other linear item runs through."
+        },
+        "strip": {
+          "name": "Strip",
+          "description": "LED count, direction and segments of a strip."
+        },
+        "links_floor": {
+          "name": "Links floor",
+          "description": "For stairs, the id of the floor they reach."
+        },
+        "model": {
+          "name": "Model",
+          "description": "The product model."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Free text."
+        },
+        "locked": {
+          "name": "Locked",
+          "description": "Keep the item from being dragged in the editor."
+        }
+      }
+    },
+    "remove_item": {
+      "name": "Remove item",
+      "description": "Removes one item from the plan.",
+      "fields": {
+        "id": {
+          "name": "Item id",
+          "description": "The item to remove."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "Remove the item whose main entity this is."
+        }
+      }
+    },
+    "set_room": {
+      "name": "Set room",
+      "description": "Adds a room or updates one.",
+      "fields": {
+        "id": {
+          "name": "Room id",
+          "description": "The room to update."
+        },
+        "area_id": {
+          "name": "Area",
+          "description": "The area the room is linked to. Without a room id it finds the room to update, or adds a new one."
+        },
+        "floor": {
+          "name": "Floor",
+          "description": "The floor to put the room on."
+        },
+        "name": {
+          "name": "Name",
+          "description": "The room's name. A new room takes the area's name when left out."
+        },
+        "polygon": {
+          "name": "Polygon",
+          "description": "The room's corners as x, y points in millimetres. A new room needs it."
+        },
+        "ceiling_height": {
+          "name": "Ceiling height",
+          "description": "The room's own ceiling height. Empty uses the floor's."
+        }
+      }
+    },
+    "remove_room": {
+      "name": "Remove room",
+      "description": "Removes one room. Its items stay on the floor.",
+      "fields": {
+        "id": {
+          "name": "Room id",
+          "description": "The room to remove."
+        },
+        "area_id": {
+          "name": "Area",
+          "description": "Remove the room linked to this area."
+        }
+      }
+    },
+    "import_plan": {
+      "name": "Import plan",
+      "description": "Replaces the whole plan after validation and returns its errors and warnings.",
+      "fields": {
+        "plan": {
+          "name": "Plan",
+          "description": "The plan document."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Check the plan and change nothing."
+        }
+      }
+    }
+  }
+}
