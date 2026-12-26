@@ -390,11 +390,12 @@ function selectionPoints(floor, selection) {
 
 // Marks for the current selection `{ type, id }` on a floor.
 
-export function selectionMarks(floor, selection, px, units, active = null) {
+export function selectionMarks(floor, selection, px, units, { active = null, shape = true } = {}) {
   if (!selection || !floor) return [];
   if (selection.type === "room") {
     const room = floor.rooms.find((r) => r.id === selection.id);
-    return room ? roomMarks(room, px, units, active) : [];
+    if (!room) return [];
+    return shape ? roomMarks(room, px, units, active) : [s("polygon", { class: "ov-outline", points: points(room.polygon) })];
   }
   if (selection.type === "zone") {
     const zone = floor.rooms.flatMap((r) => r.zones).find((z) => z.id === selection.id);

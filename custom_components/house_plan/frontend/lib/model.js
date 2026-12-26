@@ -416,13 +416,15 @@ export function setRectSize(floor, roomId, width, depth) {
   return true;
 }
 
-// Joins a shape to a room (`add`) or cuts it out (`cut`). The answer is
-// `{ problem, lost }`: why the room was left as it was, or null, and the
-// openings removed because no wall is left under them.
+// Joins a shape to a room (`add`) or cuts it out (`cut`). A joined shape
+// takes its floor from the rooms it covers. The answer is
+// `{ problem, lost, taken }`: why the room was left as it was, or null, the
+// openings removed because no wall is left under them, and the rooms that
+// gave up floor.
 
 export function reshapeRoom(floor, roomId, shape, how) {
   const room = findRoom(floor, roomId);
-  const refuse = (problem) => ({ problem, lost: [] });
+  const refuse = (problem) => ({ problem, lost: [], taken: [] });
   if (!room) return refuse("Select a room first.");
   const adding = how === "add";
   const { outers, holes } = (adding ? geo.polygonUnion : geo.polygonDifference)(room.polygon, shape);
@@ -434,10 +436,33 @@ export function reshapeRoom(floor, roomId, shape, how) {
   if (bad) return refuse(`The room ${bad}.`);
   const same = Math.abs(geo.polygonArea(polygon) - geo.polygonArea(room.polygon)) < 1;
   if (same) return refuse(adding ? "That part is already in the room." : "That rectangle does not overlap the room.");
+  const given = adding ? yieldTo(floor, room, shape) : { problem: null, cuts: [] };
+  if (given.problem) return refuse(given.problem);
   room.polygon = polygon;
+  for (const [other, left] of given.cuts) other.polygon = left;
   const lost = floor.openings.filter((o) => !geo.openingRooms(floor, o).length);
   floor.openings = floor.openings.filter((o) => !lost.includes(o));
-  return { problem: null, lost };
+  return { problem: null, lost, taken: given.cuts.map(([other]) => other) };
+}
+
+// What each neighbour keeps when `shape` joins `room`: the part of the
+// neighbour under the shape goes to the room. `{ problem, cuts }`, with one
+// `[neighbour, polygon]` pair per neighbour that gives something up.
+
+function yieldTo(floor, room, shape) {
+  const cuts = [];
+  for (const other of floor.rooms) {
+    if (other.id === room.id || geo.overlapArea(other.polygon, shape) < 1) continue;
+    const name = other.name || "the room next to it";
+    const { outers, holes } = geo.polygonDifference(other.polygon, shape);
+    if (!outers.length) return { problem: `That part covers all of ${name}. Delete ${name} first.`, cuts: [] };
+    if (outers.length > 1) return { problem: `That part would split ${name} in two.`, cuts: [] };
+    if (holes.length) return { problem: `That part would leave a hole in ${name}.`, cuts: [] };
+    const left = cleanPolygon(outers[0]);
+    if (polygonProblem(left)) return { problem: `That part would leave ${name} with a shape that does not work.`, cuts: [] };
+    cuts.push([other, left]);
+  }
+  return { problem: null, cuts };
 }
 
 function dropLooseOpenings(floor) {

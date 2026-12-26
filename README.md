@@ -19,15 +19,27 @@ A **House Plan** entry appears in the sidebar for admin users.
 
 ## Draw your house
 
+The Plan tab has two modes, picked above the plan. Each has its own tools.
+
+| Mode | Use it to | Tools |
+|---|---|---|
+| **Floor plan** | Draw the rooms of a floor | Select, Room, Add part, Cut part, Door, Window, Measure |
+| **Area plan** | Fit a room out | Select, Device, Furniture, LED strip, Zone, Door, Window, Measure |
+
+Floor plan shows what stands in the rooms faintly and does not pick it. Area plan does not move or reshape rooms.
+
 1. Open **House Plan**. On an empty plan, choose **Start from my Home Assistant areas**. You get one floor per Home Assistant floor and one rectangle per area.
-2. Drag rooms into place. Drag a wall or a corner to reshape a room. Corners and walls snap to each other and to the grid; hold Alt to turn snapping off.
+2. In **Floor plan**, drag rooms into place. Drag a wall or a corner to reshape a room. Corners and walls snap to each other and to the grid; hold Alt to turn snapping off.
+   - The **Room** tool makes a rectangle from a drag. For any other shape, click each corner and close on the first.
    - For an L or a U, select the room and drag a rectangle with **Cut part** or **Add part**. Hold Shift to swap the two.
-   - **Outline** draws a room corner by corner. Double-click a wall to add a corner to a room.
+   - A part added over the room next door takes that floor from it, so the two rooms never overlap.
+   - Double-click a wall to add a corner to a room.
 3. Select a room and type its exact width and depth in the inspector. Lengths follow your unit system (metres, or feet and inches).
 4. Add doors and windows with the Door and Window tools by clicking a wall.
-5. Pick one floor and one room above the plan, then choose **Add devices**. The list opens on the devices of the room's Home Assistant area that are not on the plan yet. The **Devices** tab can place a whole room at once.
+5. Switch to **Area plan** and pick the **Device** tool. It lists the Home Assistant devices that are not on the plan yet, by room. Pick a room above the plan to see only its area. The **Devices** tab can place a whole room at once.
    - Select an item to see its gap to each wall. Click a gap, type a length, and the item moves to match.
-6. Add furniture and fixtures from the Item palette. The editor opens the view that suits the item, and you can switch view before you place it.
+   - The rulers along the top and left edges count from the room's top left corner. They mark the pointer and shade the span of the item you place or select. The ruler button over the plan hides them.
+6. Add furniture and anything else that is not in Home Assistant with the **Furniture** tool. The editor opens the view that suits the item, and you can switch view before you place it.
 
    | Item | Opens | Lands on |
    |---|---|---|
@@ -45,7 +57,7 @@ A **House Plan** entry appears in the sidebar for admin users.
 
 | Tab | Use |
 |---|---|
-| Plan | The editor. Switch between **Plan** and **3D**, and between the **Floor** and **Ceiling** layers. Show the whole house, one floor or one room. **Live** shows real device states. A click selects a device, and **Open in Home Assistant** beside the plan opens its dialog. |
+| Plan | The editor. Switch between **Plan** and **3D**, and between the **Floor** and **Ceiling** layers. Show the whole house, one floor or one room. **Live edit**, beside Save, shows real device states while you edit. A click selects a device, and **Open in Home Assistant** beside the plan opens its dialog. |
 | Devices | Which Home Assistant devices are placed, and where. |
 | Settings | Floors, heights, grid, import and export. |
 

@@ -1,8 +1,12 @@
-// The item palette: every catalogue kind, grouped by category, with a search
-// box. Click a kind and then the plan, or drag a kind onto the plan.
+// The list beside the plan that a placing tool picks from. Click an entry
+// and then the plan, or drag an entry onto the plan.
 //
-// With one room in scope the list opens on the devices of the room's Home
-// Assistant area that are not on the plan yet, and the categories fold away.
+// The Device tool lists the Home Assistant devices that are not on the plan
+// yet: those of the room in scope, else of every room on the floor. A device
+// whose shape is not known asks for one from the catalogue.
+//
+// The Furniture tool lists every catalogue kind by category, for things that
+// are not in Home Assistant.
 
 import { button, h, icon, replace } from "../lib/dom.js";
 import { deviceProps, domainIcon, waitingInArea } from "../lib/devices.js";
@@ -62,6 +66,10 @@ const SYNONYMS = {
   steps: "stair",
 };
 
+// Categories that seldom stand for a Home Assistant device. The Furniture tool lists them first.
+
+const UNLINKED_FIRST = ["furniture", "fixture", "appliance", "structure"];
+
 export class Palette {
   constructor(view) {
     this.view = view;
@@ -76,8 +84,6 @@ export class Palette {
     this.searchEl = h("input", {
       type: "search",
       class: "palette-search",
-      placeholder: "Search devices and furniture",
-      "aria-label": "Search devices and furniture",
       oninput: (ev) => {
         this.query = ev.target.value;
         this.renderList();
@@ -90,7 +96,7 @@ export class Palette {
     this.renderList();
   }
 
-  // Clears the search. The view calls this when it leaves the Item tool.
+  // Clears the search. The view calls this when it leaves a placing tool.
 
   reset() {
     this.query = "";
@@ -171,22 +177,39 @@ export class Palette {
     return scope.room ? model.findRoom(floor, scope.room) : null;
   }
 
-  areaSection(room, words) {
-    const ctx = this.view.ctx;
-    if (!room.area_id) {
-      const link = button("Link the room", () => this.view.editRoom(), "small outline", { icon: "mdi:link-variant" });
-      return h("section", { class: "area-list" }, h("p", { class: "muted" }, `${room.name || "This room"} is not linked to a Home Assistant area. Link it to see its devices here.`), link);
-    }
-    const all = waitingInArea(ctx.hass(), this.view.plan, room.area_id);
+  // The devices still to place, one section per room. With a room in scope
+  // only that room is listed.
+
+  deviceSections(words) {
+    const view = this.view;
+    const room = this.room;
+    const rooms = room ? [room] : view.floor?.rooms || [];
+    if (!rooms.length) return h("p", { class: "muted" }, "Draw a room in Floor plan first. Devices are listed by the room they are in.");
+    const linked = rooms.filter((r) => r.area_id).map((r) => ({ room: r, all: waitingInArea(view.ctx.hass(), view.plan, r.area_id) }));
+    this.askKinds(linked.flatMap((entry) => entry.all));
+    const loose = rooms.filter((r) => !r.area_id);
+    return [linked.map((entry) => this.areaSection(entry, words, Boolean(room))), loose.length ? this.unlinked(loose) : null];
+  }
+
+  areaSection({ room, all }, words, alone) {
     const rows = all.filter((row) => words.every((w) => `${row.name} ${row.entity}`.toLowerCase().includes(w)));
-    this.askKinds(all);
+    if (!alone && !rows.length) return null;
     const none = all.length ? "No device in this area matches." : "Every device in this area is on the plan.";
+    const title = alone ? `In this area (${all.length})` : `${room.name || "Room"} (${all.length})`;
     return h(
       "section",
-      { class: "area-list", "aria-label": "In this area" },
-      h("h3", { class: "group-title" }, `In this area (${all.length})`),
+      { class: "area-list", "aria-label": title },
+      h("h3", { class: "group-title" }, title),
       rows.length ? h("ul", { class: "list" }, rows.map((row) => h("li", null, this.deviceRow(row)))) : h("p", { class: "muted" }, none),
     );
+  }
+
+  // Rooms without a Home Assistant area have no devices to list.
+
+  unlinked(rooms) {
+    const link = (room) => button(room.name || "Room", () => this.view.editRoom(room.id), "small outline", { icon: "mdi:link-variant" });
+    const text = rooms.length === 1 ? "This room is not linked to a Home Assistant area. Link it to list its devices." : "These rooms are not linked to a Home Assistant area. Link one to list its devices.";
+    return h("section", { class: "area-list" }, h("p", { class: "muted" }, text), h("div", { class: "row" }, rooms.map(link)));
   }
 
   // Draws the list again when suggested kinds arrive.
@@ -267,16 +290,28 @@ export class Palette {
     const active = this.listEl.getRootNode().activeElement;
     const key = active && this.listEl.contains(active) ? active.getAttribute("data-key") : null;
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
-    const room = this.room;
+    const devices = this.view.tool === "device";
+    const label = devices ? "Search devices" : "Search furniture and fixtures";
+    this.searchEl.placeholder = label;
+    this.searchEl.setAttribute("aria-label", label);
+
+    // The catalogue answers the search in the Furniture tool, and offers
+    // every shape to a device that waits for one.
+
+    const shapes = devices ? [] : words;
+    const first = (c) => (devices || !UNLINKED_FIRST.includes(c.id) ? UNLINKED_FIRST.length : UNLINKED_FIRST.indexOf(c.id));
     const groups = this.view.catalogue.categories
-      .map((c) => ({ ...c, kinds: c.kinds.filter((k) => !k.linear && this.matches(k, c, words)) }))
-      .filter((c) => c.kinds.length);
+      .map((c) => ({ ...c, kinds: c.kinds.filter((k) => !k.linear && this.matches(k, c, shapes)) }))
+      .filter((c) => c.kinds.length)
+      .sort((a, b) => first(a) - first(b));
+    const none = h("p", { class: "muted" }, "Nothing matches. Try another word, or use Furniture or Appliance as a stand-in.");
+    const catalogue = [groups.length ? null : none, groups.map((c) => this.group(c, devices, words.length > 0))];
+    const other = h("p", { class: "muted" }, "Something that is not in Home Assistant goes in with the Furniture tool.");
     replace(
       this.listEl,
-      room ? this.areaSection(room, words) : null,
-      room ? h("h3", { class: "group-title" }, "Everything else") : null,
-      groups.length ? null : h("p", { class: "muted" }, "Nothing matches. Try another word, or use Furniture or Appliance as a stand-in."),
-      groups.map((c) => this.group(c, Boolean(room), words.length > 0)),
+      devices ? this.deviceSections(words) : catalogue,
+      devices && this.waiting ? [h("h3", { class: "group-title" }, `Pick a shape for ${this.waiting.name}`), catalogue] : null,
+      devices && !this.waiting ? other : null,
     );
     if (key) this.listEl.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
   }

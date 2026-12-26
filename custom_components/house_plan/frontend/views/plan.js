@@ -1,10 +1,14 @@
 // The Plan tab: the workspace for the whole house. It shows the plan or the
 // 3D view of one scope (every floor, a floor or a room) and adds the scope
-// bar, the tool rail, the overlay with handles and measurements, and the
-// inspector. Both views share the draft, the selection, the scope, the
-// palette and the inspector.
+// bar, the tool rail, the rulers, the overlay with handles and measurements,
+// and the inspector. Both views share the draft, the selection, the scope,
+// the palette and the inspector.
 //
-// The tools read `mode`, `layer` and `scope` from here. `routeFor` decides
+// The workspace has two tasks. `floorplan` draws rooms, doors and windows.
+// `area` fits a room out with devices, furniture, strips and zones. Each
+// task has its own tools, and picks only what it edits.
+//
+// The tools read `task`, `mode`, `layer` and `scope` from here. `routeFor` decides
 // which view and layer a kind is placed in.
 
 import { button, debounce, h, iconButton, icon, replace } from "../lib/dom.js";
@@ -20,13 +24,17 @@ import { GapField } from "./gapfield.js";
 import { Inspector } from "./inspector.js";
 import * as overlay from "./overlay.js";
 import { Palette } from "./palette.js";
+import { Rulers } from "./rulers.js";
 import { ScopeBar } from "./scopebar.js";
 import { SpaceView } from "./space.js";
-import { Interaction, SHORTCUTS, TOOLS } from "./tools.js";
+import { CORNER_HINT, Interaction, PLACING, SHORTCUTS, TOOLS, toolsFor } from "./tools.js";
 
 // Pixels kept free for the zoom buttons when the floor is fitted to the view.
 
 const CONTROLS_INSET = 52;
+// The tools that work in the 3D view.
+
+const SPACE_TOOLS = ["select", ...PLACING];
 const SPACE_HINT = "Drag to turn the house and scroll to zoom. Click something to select it, then drag it or its handles.";
 
 // The names a gap field takes.
@@ -44,9 +52,9 @@ export default class PlanView {
     this.armedLink = null;
     this.activeHandle = null;
     this.keyboardFocus = false;
-    this.live = loadPref("plan.live", false);
     this.labels = true;
     this.dimensions = loadPref("plan.dimensions", false);
+    this.rulersOn = loadPref("plan.rulers", true);
     this.sheetOpen = false;
     this.startedBlank = false;
     this.frame = 0;
@@ -56,7 +64,9 @@ export default class PlanView {
 
     this.drawnScale = 0;
     const redraw = debounce(() => this.drawScene(), 120);
+    this.rulers = new Rulers(this);
     this.canvas = new Canvas(() => {
+      this.rulers.draw();
       this.drawOverlay();
       if (this.canvas.scale !== this.drawnScale) redraw();
     });
@@ -82,6 +92,7 @@ export default class PlanView {
       "div",
       { class: "stage" },
       this.canvas.el,
+      this.rulers.el,
       this.space.stage,
       this.viewButtons,
       this.space.options,
@@ -119,6 +130,24 @@ export default class PlanView {
 
   get units() {
     return this.ctx.units();
+  }
+
+  // `floorplan` or `area`.
+
+  get task() {
+    return this.ctx.state.task;
+  }
+
+  // True while live device states are drawn.
+
+  get live() {
+    return this.ctx.state.live;
+  }
+
+  // True while a tool places something picked from the list.
+
+  get placing() {
+    return PLACING.includes(this.tool);
   }
 
   // `plan` or `3d`.
@@ -225,7 +254,8 @@ export default class PlanView {
     const { room } = this.scope;
     const inside = room && (type === "item" ? itemInRoom(floor, room, object) : object.id === room);
     const layer = type === "item" && this.layer === "ceiling" ? layerOf(this.catalogue.byId[object.kind]) : "floor";
-    this.ctx.setWorkspace({ mode: "plan", layer, scope: { floor: floor.id, room: inside ? room : null } });
+    const task = type === "room" ? "floorplan" : type === "opening" ? this.task : "area";
+    this.ctx.setWorkspace({ task, mode: "plan", layer, scope: { floor: floor.id, room: inside && task === "area" ? room : null } });
     this.tool = "select";
     this.selection = { type, id: object.id };
     this.activeHandle = null;
@@ -243,7 +273,7 @@ export default class PlanView {
   // Live mode redraws what a changed entity belongs to.
 
   hassChanged(hass, last) {
-    if (this.tool === "item" && ["devices", "entities", "areas"].some((key) => hass[key] !== last?.[key])) this.renderSide();
+    if (this.placing && ["devices", "entities", "areas"].some((key) => hass[key] !== last?.[key])) this.renderSide();
     if (this.mode === "3d") return this.space.hassChanged(hass);
     if (hass.themes?.darkMode !== last?.themes?.darkMode) this.invalidate();
     if (!this.live || !last || hass.states === last.states) return;
@@ -282,6 +312,7 @@ export default class PlanView {
       const withChrome = this.pendingChrome;
       this.pendingChrome = false;
       this.drawScene();
+      this.rulers.draw();
       this.drawOverlay();
       this.renderWarning();
       if (withChrome) {
@@ -312,6 +343,8 @@ export default class PlanView {
     this.space.stage.hidden = !space;
     this.space.options.hidden = !space || !this.optionsOpen;
     this.stage.classList.toggle("in-3d", space);
+    this.stage.classList.toggle("ruled", this.rulersOn && !space);
+    this.rulers.draw();
     if (space) this.space.show();
   }
 
@@ -387,13 +420,16 @@ export default class PlanView {
   drawOverlay() {
     if (this.mode === "3d") return this.space.drawOverlay();
     this.canvas.el.dataset.tool = this.tool;
+    this.canvas.el.dataset.task = this.task;
     this.canvas.el.classList.toggle("choosing", this.choosing);
+    this.rulers.marks();
     if (this.choosing) return replace(this.canvas.overlay);
     const px = this.canvas.px;
     const units = this.units;
     const draft = this.draft;
     const marks = [overlay.overlapMarks(this.overlaps()), this.measureOverlay(px, units)];
-    if (this.tool !== "item" && this.tool !== "strip") marks.push(overlay.selectionMarks(this.floor, this.selection, px, units, this.activeHandle));
+    const grips = { active: this.activeHandle, shape: this.task === "floorplan" };
+    if (!this.placing && this.tool !== "strip") marks.push(overlay.selectionMarks(this.floor, this.selection, px, units, grips));
     if (this.keyboardFocus) marks.push(overlay.focusRing(this.floor, this.selection, px));
     if (draft?.kind === "room") {
       if (draft.rect) marks.push(overlay.rectPreview(draft.rect[0], draft.rect[1], px, units));
@@ -503,6 +539,8 @@ export default class PlanView {
     ];
     const lengths = { class: "toggle-button", "aria-pressed": String(this.dimensions) };
     const options = { class: "toggle-button", "aria-expanded": String(Boolean(this.optionsOpen)), "aria-pressed": String(Boolean(this.optionsOpen)) };
+    const ceiling = this.layer === "ceiling";
+    const layer = iconButton("mdi:ceiling-light-outline", "Ceiling layer", () => this.setLayer(ceiling ? "floor" : "ceiling"), { class: "toggle-button", "aria-pressed": String(ceiling) });
     const own =
       this.mode === "3d"
         ? [
@@ -510,7 +548,11 @@ export default class PlanView {
             iconButton("mdi:rotate-right", "Turn right", () => this.space.turn(1)),
             iconButton("mdi:tune-variant", "3D options", () => this.toggleOptions(), options),
           ]
-        : [iconButton("mdi:ruler-square", "Show wall lengths", () => this.setDimensions(!this.dimensions), lengths)];
+        : [
+            iconButton("mdi:ruler", "Rulers (L)", () => this.setRulers(!this.rulersOn), { class: "toggle-button", "aria-pressed": String(this.rulersOn) }),
+            iconButton("mdi:ruler-square", "Wall lengths", () => this.setDimensions(!this.dimensions), lengths),
+            this.task === "area" && this.ctx.narrow() ? layer : null,
+          ];
     replace(this.viewButtons, own, zoom);
   }
 
@@ -533,9 +575,11 @@ export default class PlanView {
       onclick: () => this.setTool(t.id),
     });
     const keys = { class: "tool keys", type: "button", "aria-label": "Keyboard shortcuts", title: "Keyboard shortcuts (?)", onclick: () => this.showKeys() };
+    const tools = toolsFor(this.task);
+    const divided = (t, i) => (i && tools[i - 1].group !== t.group ? h("span", { class: "rail-rule", role: "separator" }) : null);
     replace(
       this.rail,
-      TOOLS.map((t) => h("button", props(t), icon(t.icon), h("span", { class: "tool-name" }, t.label))),
+      tools.map((t, i) => [divided(t, i), h("button", props(t), icon(t.icon), h("span", { class: "tool-name" }, t.label))]),
       h("button", keys, icon("mdi:keyboard-outline"), h("span", { class: "tool-name" }, "Keys")),
     );
     this.renderHint();
@@ -558,7 +602,8 @@ export default class PlanView {
 
   renderHint() {
     const select = this.tool === "select";
-    if (this.tool === "item" && this.armedKind) this.hintEl.textContent = this.placeHint();
+    if (this.placing && this.armedKind) this.hintEl.textContent = this.placeHint();
+    else if (this.tool === "room" && this.draft?.points) this.hintEl.textContent = CORNER_HINT;
     else if (select && this.mode === "3d") this.hintEl.textContent = SPACE_HINT;
     else if (select && this.choosing) this.hintEl.textContent = "Click a floor to work on it.";
     else this.hintEl.textContent = TOOLS.find((t) => t.id === this.tool).hint;
@@ -583,7 +628,7 @@ export default class PlanView {
     );
   }
 
-  // The side panel shows the palette for the Item tool, else the selection.
+  // The side panel shows the list to pick from for a placing tool, else the selection.
 
   renderSide() {
     const narrow = this.ctx.narrow();
@@ -593,8 +638,8 @@ export default class PlanView {
     this.sheetToggle.setAttribute("aria-label", open ? "Hide details" : "Show details");
     this.sheetToggle.setAttribute("aria-expanded", String(open));
     this.sheetToggle.firstChild.setAttribute("icon", open ? "mdi:chevron-down" : "mdi:chevron-up");
-    if (this.tool === "item") {
-      this.sideTitle.textContent = "Add an item";
+    if (this.placing) {
+      this.sideTitle.textContent = this.tool === "device" ? "Add a device" : "Add furniture";
       this.sideName.textContent = this.armedLink?.name || this.armedKind?.label || "";
       this.palette.render(this.sideBody);
     } else {
@@ -676,20 +721,48 @@ export default class PlanView {
       this.ctx.toast("Choose a floor first. Editing works on one floor at a time.");
       return;
     }
-    if (this.tool === "item" || this.tool === "strip") {
-      this.armedKind = null;
-      this.armedLink = null;
-      if (this.tool === "item") this.palette.reset();
-    }
+    this.dropTool();
     this.tool = id;
-    this.draft = null;
-    this.snap = null;
-    if (this.mode === "3d" && !["select", "item"].includes(id)) this.setMode("plan");
-    if (this.ctx.narrow()) this.setSheet(id === "item");
-    for (const btn of this.rail.children) btn.setAttribute("aria-pressed", String(btn.dataset.tool === id));
+
+    // A tool of the other task brings its task with it.
+
+    const spec = TOOLS.find((t) => t.id === id);
+    if (!spec.tasks.includes(this.task)) this.setTask(spec.tasks[0]);
+    if (this.mode === "3d" && !SPACE_TOOLS.includes(id)) this.setMode("plan");
+    if (this.ctx.narrow()) this.setSheet(this.placing);
+    for (const btn of this.rail.querySelectorAll("[data-tool]")) btn.setAttribute("aria-pressed", String(btn.dataset.tool === id));
     this.renderHint();
     this.renderSide();
     this.drawOverlay();
+  }
+
+  // Forgets what the current tool had begun or armed.
+
+  dropTool() {
+    if (this.placing || this.tool === "strip") {
+      this.armedKind = null;
+      this.armedLink = null;
+      this.palette.reset();
+    }
+    this.draft = null;
+    this.snap = null;
+  }
+
+  // Switches between drawing the rooms and fitting them out. The floor plan
+  // shows the whole floor; a tool or a selection the new task lacks is dropped.
+
+  setTask(task) {
+    if (this.task === task) return;
+    const whole = task === "floorplan" ? { layer: "floor", scope: { floor: this.scope.floor, room: null } } : {};
+    this.ctx.setWorkspace({ task, ...whole });
+    this.activeHandle = null;
+    if (!toolsFor(task).some((t) => t.id === this.tool)) {
+      this.dropTool();
+      this.tool = "select";
+    }
+    if (this.selection && !this.pickable(this.selection.id)) this.selection = null;
+    this.renderAll();
+    if (this.fittedTo !== this.scopeKey) this.fit();
   }
 
   // Switches between the plan and the 3D view. The scope, the selection and
@@ -700,7 +773,7 @@ export default class PlanView {
     this.ctx.setWorkspace({ mode });
     this.draft = null;
     this.snap = null;
-    if (mode === "3d" && !["select", "item"].includes(this.tool)) this.tool = "select";
+    if (mode === "3d" && !SPACE_TOOLS.includes(this.tool)) this.tool = "select";
     this.renderAll();
     if (mode === "3d") return;
     this.canvas.measure();
@@ -741,20 +814,42 @@ export default class PlanView {
     this.ctx.toast(`Added ${floor.name}. Rename it in the panel beside the plan.`);
   }
 
-  // Arms the room tool on the whole floor.
+  // Arms the room tool, which opens the floor plan of the whole floor.
 
   startRoom() {
-    if (this.scope.room) this.setScope({ floor: this.scope.floor, room: null });
-    else this.scopeBar.render();
     this.setMode("plan");
     this.setTool("room");
+    this.scopeBar.render();
     this.focusStage();
   }
 
-  setLive(on) {
-    this.live = on;
-    savePref("plan.live", on);
-    this.drawScene();
+  // The panel's Live edit switch changed.
+
+  liveChanged() {
+    this.invalidate(false);
+  }
+
+  setRulers(on) {
+    this.rulersOn = on;
+    savePref("plan.rulers", on);
+    this.stage.classList.toggle("ruled", on && this.mode === "plan");
+    this.renderViewButtons();
+    this.rulers.draw();
+  }
+
+  // The plan point under the pointer, or null when it has left the plan.
+
+  trackPointer(point) {
+    this.rulers.cursor(point);
+  }
+
+  // Opens the floor plan on a room, with the handles that change its shape.
+
+  reshape(roomId) {
+    this.setTask("floorplan");
+    if (this.tool !== "select") this.setTool("select");
+    this.select({ type: "room", id: roomId });
+    this.focusStage();
   }
 
   setDimensions(on) {
@@ -775,11 +870,11 @@ export default class PlanView {
     this.spokenEl.textContent = selection ? `Selected ${this.inspector.title().toLowerCase()}: ${this.inspector.name()}` : "Nothing selected";
   }
 
-  // Selects the room in scope, which opens its own form.
+  // Selects a room, by default the one in scope, which opens its details.
 
-  editRoom() {
+  editRoom(id = this.scope.room) {
     if (this.tool !== "select") this.setTool("select");
-    if (this.scope.room) this.select({ type: "room", id: this.scope.room });
+    if (id) this.select({ type: "room", id });
     if (this.ctx.narrow() && !this.sheetOpen) this.toggleSheet(true);
   }
 
@@ -797,7 +892,7 @@ export default class PlanView {
   stops() {
     const { floor, room } = this.scope;
     const space = this.mode === "3d";
-    const options = { layer: space ? "floor" : this.layer, kindOf: (id) => this.catalogue.byId[id] };
+    const options = { layer: space ? "floor" : this.layer, kindOf: (id) => this.catalogue.byId[id], task: this.task };
     if (!floor && !space) return [];
     return this.plan.floors.filter((f) => !floor || f.id === floor).flatMap((f) => stopsIn(f, room, options));
   }
@@ -838,12 +933,12 @@ export default class PlanView {
     this.sideBody.querySelector("input, select, textarea, button")?.focus();
   }
 
-  // Tells the user about openings that a move left on no wall.
+  // Tells the user about openings that a move left on no wall. `lead` is said first.
 
-  reportLost(lost) {
+  reportLost(lost, lead = "") {
     if (!lost?.length) return;
     const names = lost.map((o) => o.name || { door: "a door", window: "a window", archway: "an archway" }[o.kind]).join(", ");
-    this.ctx.toast(`Removed ${names}: no wall was left under it.`, { label: "Undo", run: () => this.ctx.store.undo() });
+    this.ctx.toast(`${lead} Removed ${names}: no wall was left under it.`.trim(), { label: "Undo", run: () => this.ctx.store.undo() });
   }
 
   // Arms a palette kind; the next click on the plan places it. `link` names
@@ -886,9 +981,17 @@ export default class PlanView {
     (this.mode === "3d" ? this.space.stage : this.canvas.el).focus({ preventScroll: true });
   }
 
+  // The area plan leaves the rooms themselves alone.
+
+  roomHeld(sel) {
+    const held = sel?.type === "room" && this.task !== "floorplan";
+    if (held) this.ctx.toast("Rooms are moved, copied and deleted in Floor plan.");
+    return held;
+  }
+
   deleteSelection() {
     const sel = this.selection;
-    if (!sel) return;
+    if (!sel || this.roomHeld(sel)) return;
     this.ctx.store.edit((plan) => {
       const floor = model.findFloor(plan, this.floorId);
       if (sel.type === "room") model.deleteRoom(floor, sel.id);
@@ -901,7 +1004,7 @@ export default class PlanView {
 
   duplicateSelection() {
     const sel = this.selection;
-    if (!sel || (sel.type !== "item" && sel.type !== "room")) return;
+    if (!sel || (sel.type !== "item" && sel.type !== "room") || this.roomHeld(sel)) return;
     const copy = this.ctx.store.edit((plan) => model.duplicate(plan, this.floorId, sel.id));
     if (copy) this.select({ type: sel.type, id: copy.id });
   }
@@ -910,6 +1013,7 @@ export default class PlanView {
 
   nudge(dx, dy) {
     const sel = this.selection;
+    if (this.roomHeld(sel)) return;
     const lost = this.ctx.store.edit((plan) => {
       const floor = model.findFloor(plan, this.floorId);
       if (sel.type === "room") return model.moveRoom(floor, sel.id, dx, dy);

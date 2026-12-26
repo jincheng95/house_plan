@@ -195,8 +195,8 @@ export class Inspector {
     return [
       h("p", { class: "muted" }, note),
       this.actions(
-        button("Add devices", () => view.setTool("item"), "primary", { icon: "mdi:plus" }),
-        button("Edit the room", () => view.editRoom(), "", { icon: "mdi:vector-square-edit" }),
+        button("Add devices", () => view.setTool("device"), "primary", { icon: "mdi:plus" }),
+        button("Room details", () => view.editRoom(), "", { icon: "mdi:pencil-outline" }),
       ),
       items.length
         ? this.section(`Items (${items.length})`, this.list(items.map((i) => ["item", i.id, i.name, i.entity_id ? "" : "No entity"])))
@@ -266,7 +266,7 @@ export class Inspector {
     return [
       this.overlapWarning(id),
       this.text("room.name", "Name", room.name, (name) => name && this.edit((f) => model.updateRoom(f, id, { name }))),
-      field("Home Assistant area", h("span", { "data-key": "room.area" }, area), "Devices in this area can be placed in the room from the Devices tab."),
+      field("Home Assistant area", h("span", { "data-key": "room.area" }, area), "The Device tool lists this area's devices to place in the room."),
       size,
       this.length("room.ceiling", "Ceiling height", room.ceiling_height, (v) => this.hang((f) => model.updateRoom(f, id, { ceiling_height: v })), {
         unit: "m",
@@ -277,13 +277,17 @@ export class Inspector {
         help: "Leave empty to use the floor's height.",
       }),
       this.readout("Floor area", formatArea(geo.polygonArea(room.polygon), this.view.units)),
-      this.cornersSection(room),
-      this.view.scope.room ? null : this.actions(button("Show only this room", () => this.view.setScope({ floor: this.view.floorId, room: id }), "outline", { icon: "mdi:image-filter-center-focus" })),
+      this.view.task === "floorplan"
+        ? this.cornersSection(room)
+        : this.actions(button("Change the shape", () => this.view.reshape(id), "outline", { icon: "mdi:vector-square-edit" })),
+      this.view.scope.room || this.view.task === "floorplan" ? null : this.actions(button("Show only this room", () => this.view.setScope({ floor: this.view.floorId, room: id }), "outline", { icon: "mdi:image-filter-center-focus" })),
       room.zones.length ? this.zonesSection(room) : null,
-      this.actions(
-        button("Duplicate", () => this.view.duplicateSelection(), "", { icon: "mdi:content-copy" }),
-        button("Delete room", () => this.view.deleteSelection(), "danger", { icon: "mdi:delete-outline" }),
-      ),
+      this.view.task === "floorplan"
+        ? this.actions(
+            button("Duplicate", () => this.view.duplicateSelection(), "", { icon: "mdi:content-copy" }),
+            button("Delete room", () => this.view.deleteSelection(), "danger", { icon: "mdi:delete-outline" }),
+          )
+        : null,
     ];
   }
 

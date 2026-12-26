@@ -6,12 +6,12 @@
 
 import { Api, errorText } from "./lib/api.js";
 import { KindFinder } from "./lib/devices.js";
-import { button, debounce, errorBox, fire, h, iconButton, replace } from "./lib/dom.js";
+import { button, debounce, errorBox, fire, h, icon, iconButton, replace } from "./lib/dom.js";
 import { loadPickers, refreshPickers } from "./lib/ha.js";
 import { inDialog, typing } from "./lib/keys.js";
 import { PlanStore, normalisePlan, savable, validatePlan } from "./lib/model.js";
 import { loadPref, removePref, savePref } from "./lib/prefs.js";
-import { LAYERS, MODES, groundFloor, readAddress, scopeFromAddress, validScope } from "./lib/scope.js";
+import { LAYERS, MODES, TASKS, groundFloor, readAddress, scopeFromAddress, validScope } from "./lib/scope.js";
 import { STYLES } from "./lib/styles.js";
 import { formatField, formatLength, parseLength, unitSystem } from "./lib/units.js";
 import DevicesView from "./views/devices.js";
@@ -28,9 +28,11 @@ const TABS = [
 
 const SPACE_PATHS = ["space", "3d"];
 
-// The view, the layer and the scope are kept in the browser under this key.
+// The task, the view, the layer and the scope are kept in the browser under
+// this key, and the Live edit switch under the next.
 
 const WORKSPACE_KEY = "workspace";
+const LIVE_KEY = "plan.live";
 
 // The unsaved draft is kept in the browser under this key, with the revision
 // it was based on, so leaving the panel does not lose it.
@@ -46,7 +48,7 @@ class HousePlanPanel extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this.api = new Api(() => this._hass);
     this.store = new PlanStore();
-    this.state = { mode: "plan", layer: "floor", scope: { floor: null, room: null } };
+    this.state = { task: "floorplan", mode: "plan", layer: "floor", scope: { floor: null, room: null }, live: loadPref(LIVE_KEY, false) };
     this._views = {};
     this._tab = "plan";
     this._startParams = {};
@@ -164,6 +166,8 @@ class HousePlanPanel extends HTMLElement {
     this._undoBtn = iconButton("mdi:undo", "Undo (Ctrl+Z)", () => this.store.undo(), { disabled: true });
     this._redoBtn = iconButton("mdi:redo", "Redo (Ctrl+Shift+Z)", () => this.store.redo(), { disabled: true });
     this._saveBtn = button("Save", () => this._save(), "save", { disabled: true });
+    const live = { class: "live-toggle", type: "button", "aria-pressed": String(this.state.live), title: "Show what your devices are doing while you edit", onclick: () => this._setLive(!this.state.live) };
+    this._liveBtn = h("button", live, icon("mdi:broadcast"), h("span", null, "Live edit"));
     this._statusEl = h("span", { class: "save-status", role: "status" });
     this._tabsEl = h(
       "nav",
@@ -203,12 +207,14 @@ class HousePlanPanel extends HTMLElement {
         { class: "toolbar" },
         iconButton("mdi:menu", "Sidebar", () => fire(this, "hass-toggle-menu"), { class: "menu-button" }),
         h("div", { class: "title" }, "House plan"),
+        this._tabsEl,
+        h("span", { class: "grow" }),
         this._statusEl,
+        this._liveBtn,
         this._undoBtn,
         this._redoBtn,
         this._saveBtn,
       ),
-      this._tabsEl,
       this._content,
       this._dialog,
       this._toastEl,
@@ -227,17 +233,32 @@ class HousePlanPanel extends HTMLElement {
     const mode = this._pathMode || address.mode || saved.mode;
     const layer = address.layer || saved.layer;
     this._pathMode = null;
+    this.state.task = TASKS.includes(saved.task) ? saved.task : "floorplan";
     this.state.mode = MODES.includes(mode) ? mode : "plan";
     this.state.layer = LAYERS.includes(layer) ? layer : "floor";
     this.state.scope = scopeFromAddress(plan, address) || validScope(plan, saved.scope || { floor: groundFloor(plan)?.id });
+
+    // The floor plan shows whole floors, so a room or a ceiling in the
+    // address opens the area plan.
+
+    if (this.state.scope.room || this.state.layer === "ceiling") this.state.task = "area";
   }
 
-  // Changes the view, the layer or the scope, and remembers all three.
+  // Changes the task, the view, the layer or the scope, and remembers them.
 
   _setWorkspace(patch) {
     Object.assign(this.state, patch);
-    const { mode, layer, scope } = this.state;
-    savePref(WORKSPACE_KEY, { mode, layer, scope });
+    const { task, mode, layer, scope } = this.state;
+    savePref(WORKSPACE_KEY, { task, mode, layer, scope });
+  }
+
+  // Live edit draws the devices in their current state while the plan is edited.
+
+  _setLive(on) {
+    this.state.live = on;
+    savePref(LIVE_KEY, on);
+    this._liveBtn.setAttribute("aria-pressed", String(on));
+    this._views.plan?.liveChanged();
   }
 
   // Reads the plan and the catalogue, then opens the first tab.
@@ -492,6 +513,7 @@ class HousePlanPanel extends HTMLElement {
     }
     this._content.setAttribute("aria-labelledby", `tab-${tab}`);
     this._content.classList.toggle("wide", Boolean(spec.wide));
+    this._liveBtn.hidden = tab !== "plan";
     this._views[tab] ||= new spec.view(this.ctx);
     const view = this._views[tab];
     replace(this._content, view.el);

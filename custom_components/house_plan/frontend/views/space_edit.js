@@ -71,7 +71,7 @@ export class SpaceEdit {
   }
 
   get armed() {
-    return this.host.tool === "item" ? this.host.armedKind : null;
+    return this.host.placing ? this.host.armedKind : null;
   }
 
   hover(ev) {
@@ -86,10 +86,10 @@ export class SpaceEdit {
     this.space.drawOverlay();
   }
 
-  // A tap with the Item tool. True when the tool used it.
+  // A tap with a placing tool. True when the tool used it.
 
   tap(ev) {
-    if (this.host.tool !== "item") return false;
+    if (!this.host.placing) return false;
     if (this.armed) this.place(this.armed, ev);
     else this.host.ctx.toast("Pick something from the list first.");
     return true;

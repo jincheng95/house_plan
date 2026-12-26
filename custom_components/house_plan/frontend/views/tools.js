@@ -24,21 +24,37 @@ const TURN_STEP = 15;
 const DOUBLE_MS = 350;
 const DOUBLE_PIXELS = 6;
 
-const spec = (id, key, icon, label, hint) => ({ id, key, icon, label, hint });
+// Each tool belongs to the tasks it is offered in: `floorplan` draws the
+// rooms, `area` fits them out. `group` sets the dividers on the rail.
+
+const FLOORPLAN = ["floorplan"];
+const AREA = ["area"];
+const BOTH = ["floorplan", "area"];
+const spec = (id, key, icon, label, hint, tasks, group) => ({ id, key, icon, label, hint, tasks, group });
 
 export const TOOLS = [
-  spec("select", "v", "mdi:cursor-default-outline", "Select", "Click something to select it and drag to move it. Drag empty space to pan."),
-  spec("room", "r", "mdi:vector-square", "Room", "Drag a rectangle to make a room. For an L or a U, use Outline, or draw a rectangle and cut a part away."),
-  spec("polygon", "p", "mdi:vector-polygon", "Outline", "Click each corner of the room, then click the first corner again to close it. Backspace takes back a corner."),
-  spec("add", "u", "mdi:vector-union", "Add part", "Drag a rectangle that overlaps the selected room to join it to the room. Hold Shift to cut it out instead."),
-  spec("cut", "x", "mdi:vector-difference-ab", "Cut part", "Drag a rectangle over a part of the selected room to remove it, such as a staircase. Hold Shift to add it instead."),
-  spec("door", "d", "mdi:door", "Door", "Click a wall to add a door."),
-  spec("window", "w", "mdi:window-closed-variant", "Window", "Click a wall to add a window."),
-  spec("zone", "z", "mdi:select-drag", "Zone", "Drag a rectangle inside a room to mark a zone."),
-  spec("item", "i", "mdi:shape-plus", "Item", "Pick a device or furniture from the list, then click the plan to place it."),
-  spec("strip", "s", "mdi:led-strip-variant", "LED strip", "Click along the strip's path, starting at LED 0. Double-click or press Enter to finish."),
-  spec("measure", "m", "mdi:ruler", "Measure", "Click two points, or drag, to measure a distance."),
+  spec("select", "v", "mdi:cursor-default-outline", "Select", "Click something to select it and drag to move it. Drag empty space to pan.", BOTH, "pick"),
+  spec("room", "r", "mdi:vector-square", "Room", "Drag a rectangle to make a room. For any other shape, click each corner in turn.", FLOORPLAN, "shape"),
+  spec("add", "u", "mdi:vector-union", "Add part", "Drag a rectangle out of the selected room to join it on. Floor it covers in the next room moves over. Shift cuts instead.", FLOORPLAN, "shape"),
+  spec("cut", "x", "mdi:vector-difference-ab", "Cut part", "Drag a rectangle over a part of the selected room to remove it, such as a staircase. Hold Shift to add it instead.", FLOORPLAN, "shape"),
+  spec("device", "i", "mdi:devices", "Device", "Pick a Home Assistant device from the list, then click the plan to place it.", AREA, "place"),
+  spec("item", "f", "mdi:sofa-outline", "Furniture", "Pick furniture, or anything else that is not in Home Assistant, then click the plan to place it.", AREA, "place"),
+  spec("strip", "s", "mdi:led-strip-variant", "LED strip", "Click along the strip's path, starting at LED 0. Double-click or press Enter to finish.", AREA, "place"),
+  spec("zone", "z", "mdi:select-drag", "Zone", "Drag a rectangle inside a room to mark a zone.", AREA, "place"),
+  spec("door", "d", "mdi:door", "Door", "Click a wall to add a door.", BOTH, "opening"),
+  spec("window", "w", "mdi:window-closed-variant", "Window", "Click a wall to add a window.", BOTH, "opening"),
+  spec("measure", "m", "mdi:tape-measure", "Measure", "Click two points, or drag, to measure a distance.", BOTH, "measure"),
 ];
+
+export const toolsFor = (task) => TOOLS.filter((t) => t.tasks.includes(task));
+
+// The tools that place something picked from the list beside the plan.
+
+export const PLACING = ["device", "item"];
+
+// Shown while a room is clicked out corner by corner.
+
+export const CORNER_HINT = "Click the next corner. Click the first corner, or press Enter, to close the room. Backspace takes back a corner.";
 
 // The editor's keys, as shown in the Keyboard list.
 
@@ -49,6 +65,7 @@ export const SHORTCUTS = [
   ["Escape", "Stop drawing or placing, go back to Select, or clear the selection"],
   ["Delete", "Delete the selection, or the picked corner of a room"],
   ["3", "Switch between Plan and 3D"],
+  ["L", "Show or hide the rulers"],
   ["Arrow keys in 3D", "Move the selected item along its wall or the floor. With nothing selected, turn the house"],
   ["Page Up, Page Down in 3D", "Raise or lower the selected item or window by one grid step; with Shift, by ten"],
   ["Ctrl + D", "Duplicate the selected room or item"],
@@ -147,12 +164,12 @@ export class Interaction {
     const begin = {
       select: this.selectDown,
       room: this.roomDown,
-      polygon: this.polygonDown,
       add: this.shapeDown,
       cut: this.shapeDown,
       door: this.openingDown,
       window: this.openingDown,
       zone: this.zoneDown,
+      device: this.itemDown,
       item: this.itemDown,
       strip: this.stripDown,
       measure: this.measureDown,
@@ -161,7 +178,14 @@ export class Interaction {
     this.view.drawOverlay();
   }
 
+  // The rulers follow the pointer once the tool has snapped it.
+
   move(ev) {
+    this.moved(ev);
+    if (!this.pinch && this.drag?.kind !== "pan") this.view.trackPointer(this.view.snap?.point || this.point(ev));
+  }
+
+  moved(ev) {
     if (this.pointers.has(ev.pointerId)) this.pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
     if (this.pinch) return this.movePinch();
     const drag = this.drag;
@@ -205,6 +229,7 @@ export class Interaction {
 
   leave() {
     if (this.drag) return;
+    this.view.trackPointer(null);
     this.view.snap = null;
     if (this.view.draft?.hover) this.view.draft = null;
     this.view.drawOverlay();
@@ -241,14 +266,12 @@ export class Interaction {
       const span = this.openingSpan(ev, tool);
       view.draft = span ? { kind: "opening", hover: true, ...span } : null;
       view.snap = null;
-    } else if (tool === "polygon") {
-      const at = this.cornerPoint(ev);
-      if (view.draft?.kind === "room") view.draft.cursor = at;
-    } else if (tool === "room" || tool === "add" || tool === "cut") this.snapped(ev);
+    } else if (tool === "room" && view.draft?.points) view.draft.cursor = this.cornerPoint(ev);
+    else if (tool === "room" || tool === "add" || tool === "cut") this.snapped(ev);
     else if (tool === "strip") {
       const at = this.snapped(ev);
       if (view.draft?.kind === "strip") view.draft.cursor = at;
-    } else if (tool === "item" && view.armedKind) {
+    } else if (PLACING.includes(tool) && view.armedKind) {
       this.preview(ev, view.armedKind, view.armedLink);
     } else if (tool === "measure") {
       const at = this.snapped(ev);
@@ -293,9 +316,10 @@ export class Interaction {
     if (hit?.handle) return this.handleDrag(hit, start);
     if (!hit) return { ...start, kind: "pan", click: () => view.select(null) };
 
-    // With one room in scope its floor is the background, so a drag on it pans.
+    // With one room in scope, or while a room is fitted out, the room's
+    // floor is the background, so a drag on it pans.
 
-    if (hit.type === "room" && view.scope.room) {
+    if (hit.type === "room" && (view.scope.room || view.task === "area")) {
       return { ...start, kind: "pan", click: () => view.select(view.selection?.id === hit.id ? null : hit) };
     }
     const selection = hit.type === "zone" ? { type: "zone", id: hit.id } : hit;
@@ -525,13 +549,21 @@ export class Interaction {
 
   // --- Drawing tools ---
 
+  // A drag makes a rectangle. A click puts the first corner of an outline,
+  // and each click after it the next one.
+
   roomDown(ev, start) {
     const view = this.view;
+    if (view.draft?.points) return this.cornerDown(ev, start);
     const a = this.snapped(ev);
     return {
       ...start,
       kind: "draw",
-      click: () => view.ctx.toast("Drag to draw a rectangle. To click corners, use the Outline tool."),
+      tap: "draw",
+      click: () => {
+        view.draft = { kind: "room", points: [a], cursor: a };
+        view.renderHint();
+      },
       step: (move) => (view.draft = { kind: "room", rect: [a, this.snapped(move)] }),
       end: () => {
         const rect = view.draft?.rect;
@@ -571,10 +603,10 @@ export class Interaction {
     return square;
   }
 
-  polygonDown(ev, start) {
+  cornerDown(ev, start) {
     const view = this.view;
     const at = this.cornerPoint(ev);
-    const points = view.draft?.kind === "room" ? view.draft.points : [];
+    const points = view.draft.points;
     const put = () => {
       if (points.length >= 3 && geo.samePoint(at, points[0])) return this.finish();
       if (points.length && geo.samePoint(at, points[points.length - 1])) return;
@@ -619,10 +651,13 @@ export class Interaction {
     const view = this.view;
     const { problem } = model.reshapeRoom(model.clone(view.floor), roomId, rect, how);
     if (problem) return view.ctx.toast(problem);
-    const { lost } = this.store.edit((plan) => model.reshapeRoom(model.findFloor(plan, view.floorId), roomId, rect, how));
+    const { lost, taken } = this.store.edit((plan) => model.reshapeRoom(model.findFloor(plan, view.floorId), roomId, rect, how));
     view.setTool("select");
     view.select({ type: "room", id: roomId });
-    view.reportLost(lost);
+    const from = taken.map((r) => r.name || "a room").join(" and ");
+    const note = taken.length ? `The part came out of ${from}.` : "";
+    if (note && !lost.length) view.ctx.toast(note, { label: "Undo", run: () => this.store.undo() });
+    view.reportLost(lost, note);
   }
 
   addRoom(polygon) {
@@ -641,6 +676,7 @@ export class Interaction {
     const view = this.view;
     const draft = view.draft;
     view.draft = null;
+    view.renderHint();
     if (draft?.kind === "room") {
       if (model.cleanPolygon(draft.points).length < 3) view.ctx.toast("Click at least three corners to make a room.");
       else this.addRoom(draft.points);
@@ -820,6 +856,10 @@ export class Interaction {
       view.setMode(space ? "plan" : "3d");
       return true;
     }
+    if (key === "l") {
+      view.setRulers(!view.rulersOn);
+      return true;
+    }
     if (key === "[" || key === "]") {
       view.cycle(key === "]" ? 1 : -1);
       return true;
@@ -837,7 +877,7 @@ export class Interaction {
       return true;
     }
     if (key === "Enter" && loose) {
-      if (view.tool === "polygon" || view.tool === "strip") this.finish();
+      if ((view.tool === "room" && view.draft?.points) || view.tool === "strip") this.finish();
       else if (view.tool === "select" && view.selection) view.focusDetails();
       else return false;
       return true;
@@ -869,6 +909,7 @@ export class Interaction {
     if (draft?.points) {
       const points = draft.points.slice(0, -1);
       view.draft = points.length ? { ...draft, points } : null;
+      view.renderHint();
       return view.drawOverlay();
     }
     const active = view.activeHandle;

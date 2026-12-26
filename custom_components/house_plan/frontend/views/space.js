@@ -312,7 +312,7 @@ export class SpaceView {
   }
 
   drawOverlay() {
-    this.stage.classList.toggle("sp-place", this.host.tool === "item" && Boolean(this.host.armedKind));
+    this.stage.classList.toggle("sp-place", this.host.placing && Boolean(this.host.armedKind));
     replace(this.overlay, this.scale ? this.edit.marks() : null);
   }
 

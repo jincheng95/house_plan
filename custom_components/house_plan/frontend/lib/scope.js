@@ -9,6 +9,10 @@ import { openingRooms, pointInPolygon } from "./geometry.js";
 export const MODES = ["plan", "3d"];
 export const LAYERS = ["floor", "ceiling"];
 
+// What the workspace is used for: drawing the rooms, or fitting a room out.
+
+export const TASKS = ["floorplan", "area"];
+
 const same = (value, want) => String(value ?? "").toLowerCase() === String(want).toLowerCase();
 
 // The floors from the top of the house down.
@@ -106,15 +110,19 @@ export function routeOf(kind, floor) {
 }
 
 // Everything in scope that can be picked, in keyboard order: `[{ type, id }]`.
-// The ceiling layer offers only what hangs from the ceiling.
+// The ceiling layer offers only what hangs from the ceiling. A `task` leaves
+// out what it does not edit: the floor plan has no items or zones, and the
+// area plan has no rooms.
 
-export function stopsIn(floor, roomId = null, { layer = "floor", kindOf = () => null } = {}) {
+export function stopsIn(floor, roomId = null, { layer = "floor", kindOf = () => null, task = null } = {}) {
   if (!floor) return [];
   const shown = roomFloor(floor, roomId);
   const ceiling = layer === "ceiling";
-  const items = shown.items.filter((i) => !ceiling || layerOf(kindOf(i.kind)) === "ceiling");
+  const items = task === "floorplan" ? [] : shown.items.filter((i) => !ceiling || layerOf(kindOf(i.kind)) === "ceiling");
+  const zones = (r) => (task === "floorplan" ? [] : (r.zones || []).map((z) => ({ type: "zone", id: z.id })));
+  const rooms = (r) => (task === "area" ? [] : [{ type: "room", id: r.id }]);
   return [
-    ...(ceiling ? [] : shown.rooms.flatMap((r) => [{ type: "room", id: r.id }, ...(r.zones || []).map((z) => ({ type: "zone", id: z.id }))])),
+    ...(ceiling ? [] : shown.rooms.flatMap((r) => [...rooms(r), ...zones(r)])),
     ...(ceiling ? [] : shown.openings.map((o) => ({ type: "opening", id: o.id }))),
     ...items.map((i) => ({ type: "item", id: i.id })),
   ];
