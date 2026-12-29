@@ -230,17 +230,29 @@ function bulbStates(extra) {
   return bulbs;
 }
 
-// Adds each bulb's state to a fixture's. A fixture with no entity of its own
+// The mean of some `#rrggbb` colours, or null when one of them is not that.
+function mixColors(colors) {
+  const parts = colors.map((color) => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color || ""));
+  if (!parts.length || parts.some((found) => !found)) return null;
+  return rgbToCss([1, 2, 3].map((i) => parts.reduce((sum, found) => sum + parseInt(found[i], 16), 0) / parts.length));
+}
+
+// Adds each bulb's state to a fixture's. The bulbs that are on give the
+// fixture its colour. A fixture with no entity of its own
 // is on when any bulb is, and takes the brightest bulb's level and colour.
 function applyBulbs(out, extra, own) {
   const bulbs = bulbStates(extra);
   const all = Object.values(bulbs);
   if (!all.length) return out;
   out.bulbs = bulbs;
-  if (own) return out;
+  const mixed = mixColors(all.filter((bulb) => bulb.on).map((bulb) => bulb.color));
+  if (own) {
+    if (out.on && mixed) out.color = mixed;
+    return out;
+  }
   out.available = all.some((bulb) => bulb.available);
   const lead = all.filter((bulb) => bulb.on).sort((a, b) => b.level - a.level)[0];
-  if (lead) Object.assign(out, { on: true, level: lead.level, color: lead.color, kelvin: lead.kelvin, effect: lead.effect });
+  if (lead) Object.assign(out, { on: true, level: lead.level, color: mixed || lead.color, kelvin: lead.kelvin, effect: lead.effect });
   return out;
 }
 

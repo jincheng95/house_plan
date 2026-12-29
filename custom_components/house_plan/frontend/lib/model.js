@@ -775,7 +775,15 @@ export function keepHung(plan, floor, kindOf, change) {
   return out;
 }
 
-const DEFAULT_STRIP = { led_count: 60, first_led: 0, reversed: false, segments: [] };
+// How a strip's LEDs meet the room: bare, behind a diffuser, or out of sight in a recess.
+
+export const COVERS = ["bare", "diffuser", "recessed"];
+
+const DEFAULT_STRIP = { led_count: 60, first_led: 0, cover: "diffuser", reversed: false, segments: [] };
+
+// The measurement a new item holds, by how its kind is fixed to the house.
+
+const MOUNT_LOCKS = { wall: ["back"], ceiling: ["ceiling"], floor: ["floor"] };
 
 export function addItem(plan, floorId, kind, at, props = {}) {
   const floor = findFloor(plan, floorId);
@@ -804,6 +812,8 @@ export function addItem(plan, floorId, kind, at, props = {}) {
     notes: "",
     locked: false,
   };
+  const held = kind.linear ? null : MOUNT_LOCKS[kind.mount];
+  if (held) item.locks = [...held];
   if (kind.linear) {
     item.strip = clone(DEFAULT_STRIP);
     setStripPath(item, props.path || [[x - size[0] / 2, y, z], [x + size[0] / 2, y, z]]);
@@ -1079,6 +1089,16 @@ export function loopStrip(item, room, inset = 50) {
 
 // --- Duplicate ---
 
+// How far a copy lands from its original. It does not move along a side the
+// item has a locked gap on, so a copy of a picture slides along its wall.
+
+function copyShift(item) {
+  const locks = new Set(item.locks || []);
+  const [across, along] = geo.rotate([COPY_SHIFT, COPY_SHIFT], -item.rotation);
+  const kept = [locks.has("left") || locks.has("right") ? 0 : across, locks.has("back") || locks.has("front") ? 0 : along];
+  return geo.roundPoint(geo.rotate(kept, item.rotation));
+}
+
 // Copies an item or a room on the same floor. A copied item drops its
 // entity links; a copied room lands beside the original without an area.
 
@@ -1089,7 +1109,7 @@ export function duplicate(plan, floorId, id) {
   if (found.type === "item") {
     const copy = { ...clone(found.object), id: newId("i", plan), entity_id: null, device_id: null, entities: {} };
     if (copy.strip) copy.strip.segments = copy.strip.segments.map((s) => ({ ...s, entity_id: null }));
-    shiftItem(copy, COPY_SHIFT, COPY_SHIFT);
+    shiftItem(copy, ...copyShift(copy));
     floor.items.push(copy);
     return copy;
   }

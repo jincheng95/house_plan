@@ -448,10 +448,11 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .route-row { display: grid; grid-template-columns: 1.2em repeat(3, minmax(0, 1fr)) var(--hp-target); gap: var(--ha-space-1); align-items: end; }
 .route-row + .route-row .field-label { display: none; }
 .route-index { color: var(--secondary-text-color); padding-bottom: var(--ha-space-2); }
-.lockable { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--ha-space-1); align-items: end; }
-.lock-toggle { color: var(--secondary-text-color); }
+.lockable, .beside { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--ha-space-1); align-items: end; }
+.field-label.with-lock { display: flex; align-items: center; justify-content: space-between; gap: var(--ha-space-1); }
+.lock-toggle { color: var(--secondary-text-color); width: 1.5rem; height: 1.5rem; min-width: 0; padding: 0; --mdc-icon-size: 0.875rem; }
 .lock-toggle.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
-.lockable input:disabled { color: var(--secondary-text-color); -webkit-text-fill-color: var(--secondary-text-color); opacity: 1; cursor: not-allowed; }
+.lockable input:disabled, .lock-field input:disabled { color: var(--secondary-text-color); -webkit-text-fill-color: var(--secondary-text-color); opacity: 1; cursor: not-allowed; }
 .ov-under path { fill: none; stroke: var(--accent-color); stroke-width: 1.5px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ha-space-2); }
 .triple { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ha-space-2); align-items: end; }

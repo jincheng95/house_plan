@@ -141,6 +141,11 @@ ${CATEGORY_STYLES}
 /* Strips */
 .hp-strip-base { fill: none; stroke: var(--hp-line); stroke-width: 4px; stroke-dasharray: 1 5; }
 .hp-strip-lit { fill: none; stroke-width: 4px; }
+.hp-strip-base.hp-cover-diffuser { stroke-dasharray: none; stroke-width: 5px; stroke-opacity: 0.4; stroke-linecap: round; stroke-linejoin: round; }
+.hp-strip-lit.hp-cover-diffuser { stroke-width: 5px; stroke-linecap: round; stroke-linejoin: round; }
+.hp-strip-base.hp-cover-recessed { stroke-dasharray: 6 4; stroke-width: 1.5px; stroke-opacity: 0.6; }
+.hp-strip-lit.hp-cover-recessed { stroke-width: 12px; stroke-linecap: round; stroke-linejoin: round; opacity: 0.45; }
+.hp-ceil { fill: var(--primary-color); fill-opacity: 0.12; stroke: var(--primary-color); stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .hp-strip-riser { fill: var(--hp-card); stroke: var(--hp-line); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
 .hp-item.hp-picked .hp-strip-base { stroke: var(--primary-color); }
 

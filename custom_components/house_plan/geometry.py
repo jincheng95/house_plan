@@ -305,10 +305,25 @@ def rooms_clash(one: Polygon, two: Polygon) -> bool:
 # --- Rooms, zones and walls ------------------------------------------------------
 
 
+WALL_REACH = 150
+
+
+def outline_distance(pt: Point, polygon: Polygon) -> float:
+    """How far a point is from the nearest side of a polygon."""
+    return min(distance_to_segment(pt, a, polygon[(n + 1) % len(polygon)]) for n, a in enumerate(polygon))
+
+
 def room_at(floor: dict[str, Any], pt: Point) -> dict[str, Any] | None:
-    """The smallest room of the floor that holds the point, or None. A room drawn inside another wins."""
+    """The smallest room of the floor that holds the point, or None. A room drawn inside another wins.
+
+    A point in no room but within `WALL_REACH` of one belongs to the nearest
+    such room, so a fixture set into a wall stays with the room it faces.
+    """
     holders = [room for room in floor["rooms"] if point_in_polygon(pt, room["polygon"])]
-    return min(holders, key=lambda room: polygon_area(room["polygon"]), default=None)
+    if holders:
+        return min(holders, key=lambda room: polygon_area(room["polygon"]))
+    near = [(outline_distance(pt, room["polygon"]), room) for room in floor["rooms"]]
+    return min((entry for entry in near if entry[0] <= WALL_REACH), key=lambda entry: entry[0], default=(0, None))[1]
 
 
 def zone_at(room: dict[str, Any], pt: Point) -> dict[str, Any] | None:

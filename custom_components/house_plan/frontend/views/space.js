@@ -10,11 +10,12 @@ import { makeProjection } from "../lib/project.js";
 import { drawSpace, updateItems, floorStack, spreadToShow } from "../lib/render3d.js";
 import { itemEntities } from "../lib/state.js";
 import { loadPref, savePref } from "../lib/prefs.js";
+import { layerOf } from "../lib/scope.js";
 import { Rover } from "../lib/roving.js";
 import { SpaceEdit } from "./space_edit.js";
 
 // `explode` stays null until the user moves the Spread floors slider.
-const DEFAULTS = { yaw: 35, pitch: 38, explode: null, cutaway: true, labels: true };
+const DEFAULTS = { yaw: 35, pitch: 38, explode: null, cutaway: true, labels: true, ceiling: false };
 const SAVED = Object.keys(DEFAULTS);
 const TURN_STEP = 45;
 const TAP_SLOP = 6;
@@ -151,6 +152,16 @@ export class SpaceView {
     return h("label", { class: "sp-slider" }, h("span", null, label), input);
   }
 
+  // True while the selection hangs from the ceiling, which then shows itself.
+
+  ceilingPicked() {
+    const picked = this.host.selection;
+    if (!picked || picked.type !== "item") return false;
+    const item = (this.host.plan?.floors || []).flatMap((f) => f.items || []).find((i) => i.id === picked.id);
+    const kind = item && (this.ctx.catalogue()?.kinds || []).find((k) => k.id === item.kind);
+    return Boolean(kind) && layerOf(kind) === "ceiling";
+  }
+
   renderOptions() {
     const v = this.view;
     const many = !this.host.scope.floor;
@@ -162,6 +173,7 @@ export class SpaceView {
       many ? this.slider("Spread floors", this.explode, 0, Math.max(SPREAD_MAX, this.spread), 100, "explode") : null,
       checkbox(v.cutaway, (cutaway) => this.set({ cutaway }), "Hide front walls", { "data-key": "cutaway" }),
       checkbox(v.labels, (labels) => this.set({ labels }), "Room names", { "data-key": "labels" }),
+      checkbox(v.ceiling, (ceiling) => this.set({ ceiling }), "Show the ceiling", { "data-key": "ceiling" }),
     );
     if (had) this.options.querySelector(`[data-key="${key}"]`)?.focus();
   }
@@ -228,6 +240,7 @@ export class SpaceView {
       explode: floor ? 0 : this.explode,
       cutaway: v.cutaway,
       labels: v.labels,
+      ceiling: v.ceiling || this.ceilingPicked(),
       selection: new Set(this.host.selection ? [this.host.selection.id] : []),
       dark: Boolean(hass.themes?.darkMode),
       fast: this.fast,

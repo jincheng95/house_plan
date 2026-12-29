@@ -15,7 +15,7 @@ import { STUB, makeProjection, paintOrder, screenBounds } from "./project.js";
 import { itemState, normalise } from "./state.js";
 import { lightPool, sourceHeight, pointsUp, slicePath } from "./light.js";
 import {
-  makeContext, shared, gradient, pruneDefs, unit, roomsLayer, zonesLayer, poolsLayer, poolFor, wallsFor, stripParts,
+  makeContext, shared, gradient, pruneDefs, unit, roomsLayer, zonesLayer, poolsLayer, poolFor, wallsFor, stripParts, coverClass,
   labelPoint, rootClass, itemAttrs, openingButton, tally, childWithClass, swapChildren, kindOf,
 } from "./render2d.js";
 import { categoryClass } from "./render_styles.js";
@@ -303,11 +303,12 @@ function itemSolid(scene, item, base) {
 
   if (item.path && item.path.length > 1) {
     const P = (p) => projection.point(p[0], p[1], base + (p[2] || 0));
-    const nodes = [s("path", { d: polyPath(item.path.map(P), false), class: "hp-strip-base" })];
+    const cover = coverClass(item);
+    const nodes = [s("path", { d: polyPath(item.path.map(P), false), class: `hp-strip-base${cover}` })];
     for (const part of stripParts(item, ctx.states, ctx.live)) {
       if (!part.state.on || !part.state.color) continue;
       const d = polyPath(slicePath(item.path, part.from, part.to).map(P), false);
-      nodes.push(s("path", { d, class: "hp-strip-lit", stroke: part.state.color, "stroke-opacity": 0.5 + 0.5 * part.state.level }));
+      nodes.push(s("path", { d, class: `hp-strip-lit${cover}`, stroke: part.state.color, "stroke-opacity": 0.5 + 0.5 * part.state.level }));
     }
     const pts = item.path.map((p) => [p[0], p[1]]);
     const footprint = pts.length > 2 ? pts : [pts[0], pts[1], add(pts[1], [1, 1]), add(pts[0], [1, 1])];
@@ -432,6 +433,17 @@ function lightSlot(scene, floor, item, base) {
 
 // --- Floors ---
 
+// Each room's ceiling as a clear sheet, so what hangs from it reads in place.
+function ceilingSheet(scene, floor, base) {
+  const { projection, ctx } = scene;
+  const top = ceilingOf(ctx.plan, floor);
+  const sheet = g({ class: "hp-ceiling3", "aria-hidden": "true" });
+  for (const room of floor.rooms) {
+    sheet.append(g({ transform: matrix(projection.planeMatrix(base + (room.ceiling_height || top))) }, s("path", { d: polyPath(room.polygon), class: "hp-ceil" })));
+  }
+  return sheet;
+}
+
 function floorGroup(scene, floor, base) {
   const { projection, ctx } = scene;
   const walls = wallsFor(ctx, floor);
@@ -455,6 +467,7 @@ function floorGroup(scene, floor, base) {
     for (const item of floor.items || []) if (item.light) lights.append(lightSlot(scene, floor, item, base));
   }
   group.append(lights);
+  if (ctx.opts.ceiling) group.append(ceilingSheet(scene, floor, base));
 
   if (ctx.opts.labels) {
     const labels = g("hp-labels");

@@ -47,6 +47,7 @@ TILT_DEGREES = (0, 180)
 ROTATION_DEGREES = (-360, 360)
 LOCKS = ("left", "right", "back", "front", "floor", "ceiling", "w", "d", "h")
 LED_COUNT = (1, 10_000)
+COVERS = ("bare", "diffuser", "recessed")
 TEXT_LENGTH = 200
 NOTES_LENGTH = 2000
 
@@ -163,6 +164,7 @@ class Strip:
     reversed: bool
     segments: list[Segment]
     first_led: int = 0
+    cover: str = "bare"
 
 
 @dataclass(slots=True)
@@ -591,7 +593,7 @@ class _Check:
     def strip(self, raw: Any, path: str) -> Strip | None:
         if raw is None:
             return None
-        data = self.table(raw, path, ("led_count", "reversed", "segments", "first_led"))
+        data = self.table(raw, path, ("led_count", "reversed", "segments", "first_led", "cover"))
         if data is None:
             return None
         led_count = self.number(data, "led_count", path, LED_COUNT)
@@ -615,7 +617,7 @@ class _Check:
             if not first <= segment.start < segment.stop <= first + led_count:
                 self.fail(f"{p}.stop", "must be after start and within the strip's LEDs")
             segments.append(segment)
-        return Strip(led_count, self.flag(data, "reversed", path), segments, first)
+        return Strip(led_count, self.flag(data, "reversed", path), segments, first, self.choice(data, "cover", path, COVERS, "bare"))
 
     def links(self, plan: Plan) -> None:
         """Check that every stairs link names another floor of the plan."""

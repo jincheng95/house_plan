@@ -3,24 +3,18 @@
 import { g, rect, centredRect, circle, path, moveTo, lineTo, quadTo, lit, rays, beamTicks, effectRing } from "./kit.js";
 import { build, onTop } from "./iso.js";
 
+// A flush drum: a round shade against the ceiling with a diffuser below.
+
 export const ceiling_light = {
   top(item, state) {
     const r = Math.min(item.size[0], item.size[1]) / 2;
-    return g(
-      null,
-      lit(state, circle(0, 0, r)),
-      circle(0, 0, r * 0.62, "hp-d"),
-      path(moveTo(-r, 0) + lineTo(-r * 0.62, 0) + moveTo(r, 0) + lineTo(r * 0.62, 0) + moveTo(0, -r) + lineTo(0, -r * 0.62) + moveTo(0, r) + lineTo(0, r * 0.62), "hp-d"),
-      rays(state, r * 1.16, r * 1.4), effectRing(state, r * 1.62),
-    );
+    return g(null, lit(state, circle(0, 0, r)), circle(0, 0, r * 0.86, "hp-d"), rays(state, r * 1.16, r * 1.4), effectRing(state, r * 1.62));
   },
 
   solid(item, state, env) {
     const [w, d, h] = item.size;
-    const r = Math.min(w, d) / 2;
     const b = build(env);
-    b.cylinder(0, 0, r * 0.6, h * 0.75, h, "hp-b3");
-    lit(state, b.frustum(0, 0, r * 0.82, 0, r, h * 0.75));
+    lit(state, b.cylinder(0, 0, Math.min(w, d) / 2, 0, h));
     return b.done();
   },
 };
@@ -59,11 +53,8 @@ export const multi_light = {
     const [w, d, h] = item.size;
     const r = Math.min(w, d) / 2;
     const b = build(env);
-    b.cylinder(0, 0, r * 0.3, h * 0.82, h, "hp-b3");
-    for (const spot of bulbSpots(item)) {
-      b.cylinder(spot.x, spot.y, spot.r * 0.4, h * 0.6, h * 0.82, "hp-b3");
-      lit(bulbState(state, spot.n), b.frustum(spot.x, spot.y, spot.r * 0.55, 0, spot.r, h * 0.6));
-    }
+    b.cylinder(0, 0, r * 0.95, h * 0.88, h, "hp-b3");
+    for (const spot of bulbSpots(item)) lit(bulbState(state, spot.n), b.ball(spot.x, spot.y, h * 0.5, spot.r, h * 0.5));
     return b.done();
   },
 };

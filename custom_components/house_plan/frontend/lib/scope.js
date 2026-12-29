@@ -4,7 +4,7 @@
 // Scope is `{ floor: id | null, room: id | null }`. A null floor means every
 // floor and a null room means the whole floor.
 
-import { openingRooms, pointInPolygon } from "./geometry.js";
+import { distanceToSegment, edges, openingRooms, pointInPolygon } from "./geometry.js";
 
 export const MODES = ["plan", "3d"];
 export const LAYERS = ["floor", "ceiling"];
@@ -66,12 +66,22 @@ export function scopeFromAddress(plan, address) {
   return validScope(plan, { floor: floor?.id ?? null, room: null });
 }
 
+// How far outside a room's outline an item may sit and still belong to it.
+
+const WALL_REACH = 150;
+
 // True for an item inside the room, and for every item when no room is named.
+// An item set into one of the room's walls belongs to it, unless it stands in
+// another room.
 
 export function itemInRoom(floor, roomId, item) {
   if (!roomId) return true;
   const room = floor?.rooms.find((r) => r.id === roomId);
-  return Boolean(room) && pointInPolygon([item.position[0], item.position[1]], room.polygon);
+  if (!room) return false;
+  const at = [item.position[0], item.position[1]];
+  if (pointInPolygon(at, room.polygon)) return true;
+  if (floor.rooms.some((r) => r.id !== roomId && pointInPolygon(at, r.polygon))) return false;
+  return edges(room.polygon).some(([a, b]) => distanceToSegment(at, a, b) <= WALL_REACH);
 }
 
 // A copy of the floor that holds one room and what belongs to it. Items named

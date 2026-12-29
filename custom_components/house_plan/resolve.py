@@ -319,7 +319,7 @@ def strip_view(item: dict[str, Any], room: dict[str, Any], ceiling: int) -> dict
     view: dict[str, Any] = {"path": [geometry.whole(p) for p in path], "length": round(length), "led_count": None, "pitch": None, "reversed": False, "closed": len(path) > 3 and path[0] == path[-1], "segments": []}
     if strip is None:
         return view
-    view |= {"first_led": strip.get("first_led", 0), "led_count": strip["led_count"], "pitch": round(length / strip["led_count"], 2), "reversed": strip["reversed"]}
+    view |= {"cover": strip.get("cover", "bare"), "first_led": strip.get("first_led", 0), "led_count": strip["led_count"], "pitch": round(length / strip["led_count"], 2), "reversed": strip["reversed"]}
     for segment in strip["segments"]:
         start, stop = (geometry.whole(geometry.point_along(path, _along(strip, length, segment[key]))) for key in ("start", "stop"))
         ends = sorted(_along(strip, length, segment[key]) for key in ("start", "stop"))
@@ -510,6 +510,63 @@ def lighting_layout(data: dict[str, Any], area_id: str, *, include_neighbours: b
 
 
 # --- Home Assistant registries ---------------------------------------------------
+
+
+COLOR_MODES = ("hs", "xy", "rgb", "rgbw", "rgbww")
+WHITE_MODES = ("rgbw", "rgbww", "white")
+
+
+def capabilities(attributes: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What a light can do, from its state attributes. None for a light Home Assistant does not know.
+
+    `color_temp_kelvin` is the `[warmest, coolest]` range, or None for a light
+    that takes no colour temperature.
+    """
+    if attributes is None:
+        return None
+    modes = [str(mode) for mode in attributes.get("supported_color_modes") or []]
+    warm, cool = attributes.get("min_color_temp_kelvin"), attributes.get("max_color_temp_kelvin")
+    return {
+        "modes": sorted(modes),
+        "dimmable": any(mode != "onoff" for mode in modes),
+        "color": any(mode in COLOR_MODES for mode in modes),
+        "white_channel": any(mode in WHITE_MODES for mode in modes),
+        "color_temp_kelvin": [warm, cool] if "color_temp" in modes and warm and cool else None,
+        "effects": len(attributes.get("effect_list") or []),
+    }
+
+
+def add_capabilities(layout: Any, attributes_of: Any) -> None:
+    """Adds `capabilities` to every fixture and strip segment of a lighting layout that names an entity.
+
+    `attributes_of` gives an entity's state attributes, or None for an unknown entity.
+    """
+    if isinstance(layout, list):
+        for entry in layout:
+            add_capabilities(entry, attributes_of)
+        return
+    if not isinstance(layout, dict):
+        return
+    for key, value in layout.items():
+        if key != "fixtures":
+            add_capabilities(value, attributes_of)
+            continue
+        for fixture in value:
+            segments = (fixture.get("strip") or {}).get("segments") or []
+            for target in (fixture, *segments):
+                entity = target.get("entity_id")
+                target["capabilities"] = capabilities(attributes_of(entity)) if entity else None
+
+
+def with_capabilities(hass: HomeAssistant, layout: dict[str, Any]) -> dict[str, Any]:
+    """The lighting layout with what each of its lights can do right now."""
+
+    def attributes_of(entity_id: str) -> dict[str, Any] | None:
+        state = hass.states.get(entity_id)
+        return None if state is None else dict(state.attributes)
+
+    add_capabilities(layout, attributes_of)
+    return layout
 
 
 def entity_facts(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:

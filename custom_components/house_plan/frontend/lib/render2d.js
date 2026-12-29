@@ -513,8 +513,13 @@ function openingsLayer(ctx, floor, walls) {
 // --- Items ---
 
 // A strip drawn along its path. Each part takes its own colour when lit.
+// The class a strip's cover adds to its lines. A bare strip adds none.
+
+export const coverClass = (item) => (item.strip?.cover && item.strip.cover !== "bare" ? ` hp-cover-${item.strip.cover}` : "");
+
 function stripNode(ctx, item) {
-  const out = [s("path", { d: polyPath(item.path.map((p) => [p[0], p[1]]), false), class: "hp-strip-base" })];
+  const cover = coverClass(item);
+  const out = [s("path", { d: polyPath(item.path.map((p) => [p[0], p[1]]), false), class: `hp-strip-base${cover}` })];
 
   // A run that climbs a wall has no length in the plan, so a ring marks it.
 
@@ -528,7 +533,7 @@ function stripNode(ctx, item) {
     const piece = slicePath(item.path, part.from, part.to).map((p) => [p[0], p[1]]);
     const opacity = 0.5 + 0.5 * part.state.level;
     if (upright(piece[0], piece[piece.length - 1])) out.push(ring(piece[0], { class: "hp-strip-riser", fill: part.state.color, "fill-opacity": opacity }));
-    else out.push(s("path", { d: polyPath(piece, false), class: "hp-strip-lit", stroke: part.state.color, "stroke-opacity": opacity }));
+    else out.push(s("path", { d: polyPath(piece, false), class: `hp-strip-lit${cover}`, stroke: part.state.color, "stroke-opacity": opacity }));
   }
   return out;
 }

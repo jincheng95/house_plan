@@ -110,6 +110,7 @@ function normaliseItem(item, catalogue) {
       ? {
           led_count: item.strip.led_count,
           first_led: item.strip.first_led ?? 0,
+          cover: item.strip.cover || "bare",
           reversed: item.strip.reversed ?? false,
           segments: list(item.strip.segments).map((seg) => ({ ...seg, name: seg.name ?? "", entity_id: seg.entity_id ?? null })),
         }

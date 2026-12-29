@@ -44,7 +44,8 @@ def lighting_layout(hass: HomeAssistant, area_id: str, *, include_neighbours: bo
     `include_neighbours` adds the lights of the rooms a door or archway joins to this one.
     """
     store = async_loaded_store(hass)
-    return None if store is None else deepcopy(resolve.lighting_layout(store.data, area_id, include_neighbours=include_neighbours))
+    layout = None if store is None else deepcopy(resolve.lighting_layout(store.data, area_id, include_neighbours=include_neighbours))
+    return None if layout is None else resolve.with_capabilities(hass, layout)
 
 
 @callback

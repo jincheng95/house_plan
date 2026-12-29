@@ -434,7 +434,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         layout = resolve.lighting_layout(loaded_store(hass).data, call.data["area_id"], include_neighbours=call.data["include_neighbours"])
         if layout is None:
             raise _not_found("room", call.data["area_id"])
-        return layout
+        return resolve.with_capabilities(hass, layout)
 
     async def set_item(call: ServiceCall) -> ServiceResponse:
         store = loaded_store(hass)

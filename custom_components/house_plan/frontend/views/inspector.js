@@ -646,7 +646,12 @@ export class Inspector {
     }
     const toggle = () => this.edit((f) => model.toggleLock(f, item.id, key));
     const props = { class: state.locked ? "lock-toggle on" : "lock-toggle", "aria-pressed": String(state.locked), "data-key": `lock.${key}` };
-    return h("div", { class: "lockable" }, control, iconButton(state.locked ? "mdi:lock" : "mdi:lock-open-variant-outline", `${state.locked ? "Unlock" : "Lock"} ${name}`, toggle, props));
+    const lock = iconButton(state.locked ? "mdi:lock" : "mdi:lock-open-variant-outline", `${state.locked ? "Unlock" : "Lock"} ${name}`, toggle, props);
+    const label = control.querySelector(".field-label");
+    if (!label) return h("div", { class: "lockable" }, control, lock);
+    label.setAttribute("class", "field-label with-lock");
+    label.append(lock);
+    return h("div", { class: "lock-field" }, control);
   }
 
   // One line for each measurement that two locks hold fixed.
@@ -711,7 +716,7 @@ export class Inspector {
         this.lockable(item, "h", this.length("item.h", "Height", height, set("h"), size)),
         h(
           "div",
-          { class: "lockable" },
+          { class: "beside" },
           this.number("item.rotation", "Rotation", item.rotation, (v) => this.edit((f) => model.rotateItem(f, id, v)), { max: 359, unit: "°" }),
           iconButton("mdi:rotate-right", "Turn a quarter clockwise", () => this.edit((f) => model.rotateItem(f, id, item.rotation + 90))),
         ),
@@ -770,6 +775,16 @@ export class Inspector {
         { class: "row tight bottom" },
         this.number("strip.count", "LED count", strip.led_count, (v) => change((target) => (target.strip.led_count = Math.round(v))), { min, max }),
         this.number("strip.first", "First LED", strip.first_led || 0, (v) => change((target) => (target.strip.first_led = Math.round(v))), { min: 0, max }),
+      ),
+      field(
+        "Cover",
+        select(
+          [{ value: "bare", text: "Bare LEDs" }, { value: "diffuser", text: "Diffuser cover" }, { value: "recessed", text: "Recessed, out of sight" }],
+          strip.cover || "bare",
+          (v) => change((target) => (target.strip.cover = v)),
+          { "data-key": "strip.cover" },
+        ),
+        "Bare shows each LED. A diffuser shows one even line. A recessed strip, as in a drop ceiling, shows only its glow.",
       ),
       checkbox(strip.reversed, (v) => change((target) => (target.strip.reversed = v)), "First LED at the far end", { "data-key": "strip.reversed" }),
       h("p", { class: "help" }, "First LED is the number the controller gives this strip's first LED. A second strip on the same controller starts where the first one ends."),
