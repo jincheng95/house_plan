@@ -385,6 +385,7 @@ input.toggle:focus-visible { outline: 2px solid var(--primary-color); outline-of
 .ru-readout .ru-text { fill: var(--text-primary-color); font-weight: var(--ha-font-weight-medium); }
 .ru-readout.edge rect { fill: var(--hp-card); stroke: var(--primary-color); stroke-width: 1px; }
 .ru-readout.edge .ru-text { fill: var(--primary-text-color); }
+.unit-button { font-size: var(--ha-font-size-s); font-weight: var(--ha-font-weight-medium); }
 .stage.ruled .view-buttons { top: calc(22px + var(--ha-space-2)); }
 .stage.ruled .view-options { top: calc(22px + var(--hp-target) + var(--ha-space-4)); }
 .stage.ruled .stage-warning { top: calc(22px + var(--ha-space-2)); left: calc(22px + var(--ha-space-2)); }
@@ -584,6 +585,8 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .ov-measure { stroke: var(--hp-tape-line); stroke-width: 2.5px; stroke-dasharray: 16 5; pointer-events: none; }
 .ov-measure-end { fill: var(--hp-card); stroke: var(--hp-tape-line); stroke-width: 2.5px; pointer-events: none; }
 .ov-pill { pointer-events: none; }
+.ov-pill.cue rect { fill: var(--primary-color); stroke: none; }
+.ov-pill.cue text { fill: var(--text-primary-color); }
 .ov-pill rect { fill: var(--hp-card); stroke: var(--divider-color); stroke-width: 1.5px; }
 .ov-pill text { fill: var(--primary-text-color); font-weight: var(--ha-font-weight-medium); font-variant-numeric: tabular-nums; }
 .ov-pill.gap rect { stroke: var(--hp-gap-line); }

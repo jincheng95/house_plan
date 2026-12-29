@@ -434,6 +434,29 @@ export function clearances(item, room, walls = [], { face = 0 } = {}) {
   return out;
 }
 
+// Where an item's centre goes so that its box sits flush on the wall faces
+// near it: `[x, y]`. A side within `reach` of a face moves onto it, and a
+// side that reaches into a wall comes out. Of two opposite sides, the nearer
+// one wins. `room`, `walls` and `face` are as `clearances` takes them.
+
+export function flushTo(item, room, walls = [], { face = 0, reach = 0 } = {}) {
+  const turn = item.rotation || 0;
+  let at = [item.position[0], item.position[1]];
+  for (const pair of [["left", "right"], ["back", "front"]]) {
+    const gaps = clearances({ ...item, position: at }, room, walls, { face });
+    const close = pair.map((side) => gaps[side]).filter((g) => g && g.gap <= reach);
+    const near = close.sort((p, q) => Math.abs(p.gap) - Math.abs(q.gap))[0];
+    if (!near || !near.gap) continue;
+    const way = rotate(SIDES[near.side], turn);
+
+    // A half millimetre rounds towards the wall, so the gap reads zero.
+
+    const whole = (v, w) => (w > 0.5 ? Math.ceil(v - 1e-6) : w < -0.5 ? Math.floor(v + 1e-6) : Math.round(v));
+    at = add(at, scale(way, near.gap)).map((v, axis) => whole(v, way[axis]));
+  }
+  return at;
+}
+
 // --- Union and difference ---
 
 // How far to either side of an edge the inside test looks, in millimetres.

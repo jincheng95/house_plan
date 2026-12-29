@@ -14,6 +14,15 @@ import { snapAngle, snapDelta, snapPoint, snapSquare, snapToGrid } from "../lib/
 const DRAG_START = 4;
 const SNAP_PIXELS = 10;
 const WALL_PIXELS = 28;
+
+// How near a click must come to a door, a window or an item to pick it.
+
+const OPENING_PIXELS = 12;
+const ITEM_PIXELS = 10;
+
+// How near a wall face an item's side must come to sit flush on it.
+
+const FLUSH_PIXELS = 16;
 const MIN_ROOM = 300;
 const MIN_ITEM = 50;
 const MIN_SHAPE = 50;
@@ -263,7 +272,7 @@ export class Interaction {
     const view = this.view;
     const tool = view.tool;
     if (tool === "door" || tool === "window") {
-      const span = this.openingSpan(ev, tool);
+      const span = this.target(ev)?.type === "opening" ? null : this.openingSpan(ev, tool);
       view.draft = span ? { kind: "opening", hover: true, ...span } : null;
       view.snap = null;
     } else if (tool === "room" && view.draft?.points) view.draft.cursor = this.cornerPoint(ev);
@@ -307,11 +316,37 @@ export class Interaction {
     view.setActiveHandle(null);
   }
 
+  // The door, window or item a click means when it lands beside one rather
+  // than on it. Doors and windows are thin and items can be small, so they
+  // win over the room around them. The floor plan leaves the items alone.
+
+  near(ev) {
+    const view = this.view;
+    const floor = view.floor;
+    if (!floor) return null;
+    const at = this.point(ev);
+    const opening = model.openingNear(floor, at, OPENING_PIXELS * this.canvas.px, view.scope.room);
+    if (opening) return { type: "opening", id: opening.id };
+    if (view.task !== "area") return null;
+    const shown = roomFloor(floor, view.scope.room).items.filter((i) => view.pickable(i.id));
+    const item = model.itemNear(shown, at, ITEM_PIXELS * this.canvas.px);
+    return item ? { type: "item", id: item.id } : null;
+  }
+
+  // What is under the pointer, with a door, window or item beside it put
+  // ahead of a room, a zone and the walls of the selected room.
+
+  target(ev) {
+    const hit = this.hit(ev);
+    const direct = hit?.type === "floor" || hit?.type === "item" || hit?.type === "opening" || (hit?.handle && hit.handle !== "edge");
+    return direct ? hit : this.near(ev) || hit;
+  }
+
   // --- Select tool ---
 
   selectDown(ev, start) {
     const view = this.view;
-    const hit = this.hit(ev);
+    const hit = this.target(ev);
     if (hit?.type === "floor") return { ...start, kind: "pan", click: () => view.setScope({ floor: hit.id, room: null }) };
     if (hit?.handle) return this.handleDrag(hit, start);
     if (!hit) return { ...start, kind: "pan", click: () => view.select(null) };
@@ -322,9 +357,27 @@ export class Interaction {
     if (hit.type === "room" && (view.scope.room || view.task === "area")) {
       return { ...start, kind: "pan", click: () => view.select(view.selection?.id === hit.id ? null : hit) };
     }
-    const selection = hit.type === "zone" ? { type: "zone", id: hit.id } : hit;
+    const selection = { type: hit.type, id: hit.id };
+
+    // A click on the room that is already selected opens it in the area plan.
+
+    const again = hit.type === "room" && view.task === "floorplan" && view.selection?.type === "room" && view.selection.id === hit.id;
     view.select(selection);
-    return this.moveDrag(selection, start);
+    const drag = this.moveDrag(selection, start);
+    if (hit.type !== "room" || view.task !== "floorplan") return drag;
+    return { ...drag, click: () => (again ? view.openArea(hit.id) : view.setCue({ room: hit.id, at: start.at })) };
+  }
+
+  // Where an item's centre goes once its box is flush on the walls near it.
+  // Alt leaves it where it is.
+
+  flush(ev, item, floor = this.view.floor) {
+    if (ev.altKey || !floor || item.path) return [item.position[0], item.position[1]];
+    const view = this.view;
+    const room = model.findRoom(floor, view.scope.room) || geo.roomAt(floor, item.position);
+    const inside = room && itemInRoom(floor, room.id, item);
+    const options = { face: view.plan.settings.wall_thickness / 2, reach: Math.max(view.plan.settings.grid, FLUSH_PIXELS * this.canvas.px) };
+    return inside ? geo.flushTo(item, room, [], options) : geo.flushTo(item, null, geo.roomEdges(floor), options);
   }
 
   moveDrag(selection, start) {
@@ -381,12 +434,12 @@ export class Interaction {
       step: (ev) => {
         const ctx = { grid: view.plan.settings.grid, corners: others, tolerance: SNAP_PIXELS * this.canvas.px, off: ev.altKey };
         const snap = snapDelta([base], delta(ev), ctx);
-        const at = geo.add(base, snap.delta);
-        const seat = item.path ? null : this.wallSeat(ev, kind, at, item.size, floor);
+        const seat = item.path ? null : this.wallSeat(ev, kind, geo.add(base, snap.delta), item.size, floor);
+        const at = seat ? seat.position : this.flush(ev, { ...item, position: geo.add(base, snap.delta) }, floor);
         view.snap = seat ? { guides: [seat.guide], kind: "edge", point: seat.position } : snap;
         edit((f, plan) =>
           model.keepHung(plan, f, kindOf, () => {
-            model.setItemPosition(f, id, seat ? seat.position : at);
+            model.setItemPosition(f, id, at);
             if (seat) model.rotateItem(f, id, seat.rotation);
           }),
         );
@@ -704,6 +757,8 @@ export class Interaction {
     return span ? { ...span, wall, at } : null;
   }
 
+  // A click on a door or window that is already there selects it.
+
   openingDown(ev, start) {
     const view = this.view;
     const kind = view.tool;
@@ -711,6 +766,8 @@ export class Interaction {
       ...start,
       kind: "draw",
       click: (up) => {
+        const there = this.target(up);
+        if (there?.type === "opening") return this.pick(there);
         const span = this.openingSpan(up, kind);
         const where = view.floor?.rooms.length ? "Click on a wall." : "Draw a room first; doors and windows sit on walls.";
         if (!span) return view.ctx.toast(where);
@@ -756,7 +813,8 @@ export class Interaction {
     const at = ev.altKey ? geo.roundPoint(raw) : [snapToGrid(raw[0], grid), snapToGrid(raw[1], grid)];
     const seat = view.floor ? this.wallSeat(ev, kind, at, box) : null;
     view.snap = seat ? { guides: [seat.guide], kind: "edge", point: null } : null;
-    return { at: seat ? seat.position : at, rotation: seat ? seat.rotation : 0, size: box };
+    if (seat) return { at: seat.position, rotation: seat.rotation, size: box };
+    return { at: kind.linear ? at : this.flush(ev, { position: at, size: box, rotation: 0 }), rotation: 0, size: box };
   }
 
   // Shows the item under the pointer before it is placed.
@@ -765,11 +823,15 @@ export class Interaction {
     this.view.draft = { kind: "ghost", hover: true, item: kind, ...this.itemSpot(ev, kind, link?.size) };
   }
 
+  // With nothing picked from the list, a click on a door, a window or an
+  // item selects it.
+
   itemDown(ev, start) {
     const view = this.view;
     if (!view.armedKind) {
-      view.ctx.toast("Pick something from the list first.");
-      return null;
+      const there = this.target(ev);
+      const click = () => (["item", "opening"].includes(there?.type) ? this.pick(there) : view.ctx.toast("Pick something from the list first."));
+      return { ...start, kind: "draw", click };
     }
     return { ...start, kind: "draw", click: (up) => this.place(view.armedKind, up) };
   }
@@ -799,6 +861,15 @@ export class Interaction {
     view.setTool("select");
     view.select({ type: "item", id: item.id });
     return item;
+  }
+
+  // Selects something with the Select tool, from another tool.
+
+  pick(selection) {
+    const view = this.view;
+    view.draft = null;
+    view.setTool("select");
+    view.select({ type: selection.type, id: selection.id });
   }
 
   stripDown(ev, start) {

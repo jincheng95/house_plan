@@ -34,9 +34,12 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - For an L or a U, select the room and drag a rectangle with **Cut part** or **Add part**. Hold Shift to swap the two.
    - A part added over the room next door takes that floor from it, so the two rooms never overlap.
    - Double-click a wall to add a corner to a room.
-3. Select a room and type its exact width and depth in the inspector. Lengths follow your unit system (metres, or feet and inches).
+3. Select a room and type its exact width and depth in the inspector. Lengths show in metres, feet and inches, or inches. The unit button over the plan steps through them, and Settings has the same choice. It starts from your Home Assistant unit system.
 4. Add doors and windows with the Door and Window tools by clicking a wall.
 5. Switch to **Area plan** and pick the **Device** tool. It lists the Home Assistant devices that are not on the plan yet, by room. Pick a room above the plan to see only its area. The **Devices** tab can place a whole room at once.
+   - A click beside a door, a window or a small item selects it, ahead of the room around it. The Door and Window tools select a door or window that is already under the click.
+   - In Floor plan, click a room to select it and click it again to open it in Area plan.
+   - An item placed or dragged near a wall sits flush on the wall's face. Hold Alt to place it freely.
    - Select an item to see its gap to each wall. Click a gap, type a length, and the item moves to match.
    - The rulers along the top and left edges count from the room's top left corner. They mark the pointer and shade the span of the item you place or select. The ruler button over the plan hides them.
 6. Add furniture and anything else that is not in Home Assistant with the **Furniture** tool. The editor opens the view that suits the item, and you can switch view before you place it.

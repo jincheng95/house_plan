@@ -533,6 +533,47 @@ export function wallUnder(floor, pt, reach = Infinity) {
   return hit ? { a: hit.wall.a, b: hit.wall.b, d: hit.distance } : null;
 }
 
+// The door or window within `reach` of a point, or null. A door also counts
+// anywhere inside the quarter circle its leaf sweeps. `roomId` keeps the
+// search to that room's openings.
+
+export function openingNear(floor, pt, reach, roomId = null) {
+  let best = null;
+  for (const opening of floor?.openings || []) {
+    if (roomId && !geo.openingRooms(floor, opening).includes(roomId)) continue;
+    let d = geo.distanceToSegment(pt, opening.a, opening.b);
+    if (d > reach && opening.kind === "door") {
+      const [hinge, tip] = opening.hinge === "b" ? [opening.b, opening.a] : [opening.a, opening.b];
+      const along = geo.sub(tip, hinge);
+      const len = geo.length(along);
+      const side = geo.scale(geo.normal(opening.a, opening.b), opening.swing === -1 ? 1 : -1);
+      const from = geo.sub(pt, hinge);
+      if (len && geo.dot(from, along) >= 0 && geo.dot(from, side) >= 0 && geo.length(from) <= len) d = reach;
+    }
+    if (d <= reach && (!best || d < best.d)) best = { opening, d };
+  }
+  return best?.opening || null;
+}
+
+// The item of `items` whose box or path lies within `reach` of a point, or
+// null. The nearest wins, and of two equally near the smaller one.
+
+export function itemNear(items, pt, reach) {
+  let best = null;
+  for (const item of items || []) {
+    let d = Infinity;
+    if (item.path) {
+      for (let i = 1; i < item.path.length; i += 1) d = Math.min(d, geo.distanceToSegment(pt, item.path[i - 1], item.path[i]));
+    } else {
+      const local = geo.rotate(geo.sub(pt, item.position), -(item.rotation || 0));
+      d = Math.hypot(Math.max(Math.abs(local[0]) - item.size[0] / 2, 0), Math.max(Math.abs(local[1]) - item.size[1] / 2, 0));
+    }
+    const area = item.size[0] * item.size[1];
+    if (d <= reach && (!best || d < best.d - 1e-6 || (d < best.d + 1e-6 && area < best.area))) best = { item, d, area };
+  }
+  return best?.item || null;
+}
+
 export function addOpening(plan, floorId, kind, at, props = {}) {
   const floor = findFloor(plan, floorId);
   const defaults = OPENING_DEFAULTS[kind] || OPENING_DEFAULTS.door;

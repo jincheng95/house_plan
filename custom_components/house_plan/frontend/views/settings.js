@@ -1,8 +1,9 @@
 // The Settings tab: floors, plan-wide sizes, the starter, and import and
 // export of the whole plan as JSON.
 
-import { button, download, errorBox, field, h, iconButton, lengthField, replace } from "../lib/dom.js";
+import { button, download, errorBox, field, h, iconButton, lengthField, replace, select } from "../lib/dom.js";
 import { floorPicker } from "../lib/ha.js";
+import { SYSTEMS, SYSTEM_NAMES, unitSystem } from "../lib/units.js";
 import * as model from "../lib/model.js";
 
 const LIMITS = model.LIMITS;
@@ -53,6 +54,10 @@ export default class SettingsView {
     this.renderPlan();
     this.renderStarter();
     if (key) this.el.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+  }
+
+  unitsChanged() {
+    this.render();
   }
 
   // A length field in the user's units. `unit` is `mm` for small sizes and `m` for heights.
@@ -127,12 +132,14 @@ export default class SettingsView {
     const settings = this.plan.settings;
     const set = (key) => (value) => this.edit((plan) => (plan.settings[key] = value));
     const north = (ev) => ev.target.value !== "" && set("north")(((Math.round(Number(ev.target.value)) % 360) + 360) % 360);
-    const system = this.ctx.units() === "imperial" ? "feet and inches" : "metres and millimetres";
+    const follows = SYSTEM_NAMES[unitSystem(this.ctx.hass())].toLowerCase();
+    const choices = [{ value: "auto", text: `Home Assistant's (${follows})` }, ...SYSTEMS.map((value) => ({ value, text: SYSTEM_NAMES[value] }))];
     replace(
       this.planEl,
       h(
         "div",
         { class: "grid" },
+        field("Units", select(choices, this.ctx.unitChoice(), (v) => this.ctx.setUnits(v), { "data-key": "units" }), "Every length is shown and typed in these units, in this browser."),
         this.length("grid", "Grid step", settings.grid, set("grid"), "mm", LIMITS.grid, "Dragging snaps to this step."),
         this.length("wall", "Wall thickness", settings.wall_thickness, set("wall_thickness"), "mm", LIMITS.wall),
         this.length("ceiling", "Default ceiling height", settings.ceiling_height, set("ceiling_height"), "m", LIMITS.ceiling),
@@ -145,8 +152,7 @@ export default class SettingsView {
       h(
         "p",
         { class: "muted" },
-        `Lengths follow Home Assistant's unit system (${system}). `,
-        "A number typed without a unit takes the unit shown beside its field.",
+        "A number typed without a unit takes the unit shown beside its field. A written unit always wins, such as 900 mm or 3 ft.",
       ),
     );
   }

@@ -13,7 +13,7 @@ import { PlanStore, normalisePlan, savable, validatePlan } from "./lib/model.js"
 import { loadPref, removePref, savePref } from "./lib/prefs.js";
 import { LAYERS, MODES, TASKS, groundFloor, readAddress, scopeFromAddress, validScope } from "./lib/scope.js";
 import { STYLES } from "./lib/styles.js";
-import { formatField, formatLength, parseLength, unitSystem } from "./lib/units.js";
+import { SYSTEMS, formatField, formatLength, parseLength, unitSystem } from "./lib/units.js";
 import DevicesView from "./views/devices.js";
 import PlanView from "./views/plan.js";
 import SettingsView from "./views/settings.js";
@@ -33,6 +33,7 @@ const SPACE_PATHS = ["space", "3d"];
 
 const WORKSPACE_KEY = "workspace";
 const LIVE_KEY = "plan.live";
+const UNITS_KEY = "units";
 
 // The unsaved draft is kept in the browser under this key, with the revision
 // it was based on, so leaving the panel does not lose it.
@@ -145,10 +146,12 @@ class HousePlanPanel extends HTMLElement {
       hass: () => this._hass,
       narrow: () => this.hasAttribute("narrow"),
       catalogue: () => this._catalogue,
-      units: () => unitSystem(this._hass),
-      format: (mm) => formatLength(mm, unitSystem(this._hass)),
-      field: (mm, unit) => formatField(mm, unitSystem(this._hass), unit),
-      parse: (text, unit) => parseLength(text, unitSystem(this._hass), unit),
+      units: () => this._units(),
+      unitChoice: () => loadPref(UNITS_KEY, "auto"),
+      setUnits: (choice) => this._setUnits(choice),
+      format: (mm) => formatLength(mm, this._units()),
+      field: (mm, unit) => formatField(mm, this._units(), unit),
+      parse: (text, unit) => parseLength(text, this._units(), unit),
       open: (tab, params) => this._show(tab, params || {}),
       moreInfo: (entityId) => fire(this, "hass-more-info", { entityId }),
       toast: (text, action) => this._toast(text, action),
@@ -250,6 +253,17 @@ class HousePlanPanel extends HTMLElement {
     Object.assign(this.state, patch);
     const { task, mode, layer, scope } = this.state;
     savePref(WORKSPACE_KEY, { task, mode, layer, scope });
+  }
+
+  // The system lengths are shown in: this browser's choice, else Home Assistant's.
+
+  _units() {
+    return unitSystem(this._hass, loadPref(UNITS_KEY, "auto"));
+  }
+
+  _setUnits(choice) {
+    savePref(UNITS_KEY, SYSTEMS.includes(choice) ? choice : "auto");
+    this._views[this._tab]?.unitsChanged?.();
   }
 
   // Live edit draws the devices in their current state while the plan is edited.

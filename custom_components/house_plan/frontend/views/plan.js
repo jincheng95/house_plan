@@ -15,6 +15,8 @@ import { button, debounce, h, iconButton, icon, replace } from "../lib/dom.js";
 import * as geo from "../lib/geometry.js";
 import { keyPlace, mayUse } from "../lib/keys.js";
 import * as model from "../lib/model.js";
+import { rulerUnit } from "../lib/ruler.js";
+import { SYSTEMS, SYSTEM_NAMES } from "../lib/units.js";
 import { loadPref, savePref } from "../lib/prefs.js";
 import { RENDER_STYLES, drawFloor, drawHouse, floorBounds, houseBounds, updateItems } from "../lib/render2d.js";
 import { itemInRoom, layerOf, placeOf, routeOf, stopsIn, validScope } from "../lib/scope.js";
@@ -431,6 +433,7 @@ export default class PlanView {
     const grips = { active: this.activeHandle, shape: this.task === "floorplan" };
     if (!this.placing && this.tool !== "strip") marks.push(overlay.selectionMarks(this.floor, this.selection, px, units, grips));
     if (this.keyboardFocus) marks.push(overlay.focusRing(this.floor, this.selection, px));
+    if (this.cueFor()) marks.push(overlay.pill(geo.add(this.cue.at, [0, 26 * px]), "Click again for Area plan", px, { cls: "cue" }));
     if (draft?.kind === "room") {
       if (draft.rect) marks.push(overlay.rectPreview(draft.rect[0], draft.rect[1], px, units));
       else marks.push(overlay.pathPreview(draft.points, draft.cursor, px, units, true));
@@ -538,6 +541,8 @@ export default class PlanView {
       iconButton("mdi:plus", "Zoom in (+)", () => this.zoomBy(1.25)),
     ];
     const lengths = { class: "toggle-button", "aria-pressed": String(this.dimensions) };
+    const unitsLabel = `Units: ${SYSTEM_NAMES[this.units].toLowerCase()}. Click to change`;
+    const units = h("button", { class: "icon-button unit-button", type: "button", "aria-label": unitsLabel, title: unitsLabel, onclick: () => this.nextUnits() }, rulerUnit(this.units));
     const options = { class: "toggle-button", "aria-expanded": String(Boolean(this.optionsOpen)), "aria-pressed": String(Boolean(this.optionsOpen)) };
     const ceiling = this.layer === "ceiling";
     const layer = iconButton("mdi:ceiling-light-outline", "Ceiling layer", () => this.setLayer(ceiling ? "floor" : "ceiling"), { class: "toggle-button", "aria-pressed": String(ceiling) });
@@ -551,6 +556,7 @@ export default class PlanView {
         : [
             iconButton("mdi:ruler", "Rulers (L)", () => this.setRulers(!this.rulersOn), { class: "toggle-button", "aria-pressed": String(this.rulersOn) }),
             iconButton("mdi:ruler-square", "Wall lengths", () => this.setDimensions(!this.dimensions), lengths),
+            units,
             this.task === "area" && this.ctx.narrow() ? layer : null,
           ];
     replace(this.viewButtons, own, zoom);
@@ -600,8 +606,46 @@ export default class PlanView {
     this.rail.scrollBy({ left: direction * this.rail.clientWidth * 0.7, behavior: "smooth" });
   }
 
+  // The room a second click would open in the area plan, or null.
+
+  cueFor() {
+    const sel = this.selection;
+    const waits = this.tool === "select" && this.task === "floorplan" && this.mode === "plan" && sel?.type === "room";
+    return waits && this.cue?.room === sel.id ? model.findRoom(this.floor, sel.id) : null;
+  }
+
+  // Shows beside the click that a second click opens the room.
+
+  setCue(cue) {
+    this.cue = cue;
+    this.renderHint();
+    this.drawOverlay();
+  }
+
+  // Opens one room in the area plan, to fit it out.
+
+  openArea(roomId) {
+    this.cue = null;
+    this.selection = null;
+    this.setTask("area");
+    this.setScope({ floor: this.floorId, room: roomId });
+  }
+
+  unitsChanged() {
+    this.renderAll();
+    this.invalidate();
+  }
+
+  // Steps through metres, feet and inches, and inches.
+
+  nextUnits() {
+    this.ctx.setUnits(SYSTEMS[(SYSTEMS.indexOf(this.units) + 1) % SYSTEMS.length]);
+  }
+
   renderHint() {
     const select = this.tool === "select";
+    const room = this.cueFor();
+    if (room) return void (this.hintEl.textContent = `Click ${room.name || "the room"} again to open it in Area plan. Drag to move it.`);
     if (this.placing && this.armedKind) this.hintEl.textContent = this.placeHint();
     else if (this.tool === "room" && this.draft?.points) this.hintEl.textContent = CORNER_HINT;
     else if (select && this.mode === "3d") this.hintEl.textContent = SPACE_HINT;
@@ -864,6 +908,7 @@ export default class PlanView {
     this.selection = selection;
     if (same) return;
     this.activeHandle = null;
+    if (this.cue) this.setCue(null);
     this.drawScene();
     this.drawOverlay();
     this.renderSide();
