@@ -8,6 +8,8 @@ DOMAIN: Final = "house_plan"
 TITLE: Final = "House Plan"
 
 STORAGE_KEY: Final = f"{DOMAIN}.plan"
+HISTORY_KEY: Final = f"{DOMAIN}.history"
+HISTORY_LIMIT: Final = 30
 STORAGE_VERSION: Final = 1
 STORAGE_MINOR_VERSION: Final = 1
 

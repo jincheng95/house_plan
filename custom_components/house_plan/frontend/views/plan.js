@@ -12,12 +12,13 @@
 // which view and layer a kind is placed in.
 
 import { button, debounce, h, iconButton, icon, replace } from "../lib/dom.js";
+import { clashes, floorWarnings } from "../lib/checks.js";
 import * as geo from "../lib/geometry.js";
 import { keyPlace, mayUse } from "../lib/keys.js";
 import * as model from "../lib/model.js";
 import { rulerUnit } from "../lib/ruler.js";
 import { SYSTEMS, SYSTEM_NAMES } from "../lib/units.js";
-import { loadPref, savePref } from "../lib/prefs.js";
+import { loadPref, removePref, savePref } from "../lib/prefs.js";
 import { RENDER_STYLES, drawFloor, drawHouse, floorBounds, houseBounds, updateItems } from "../lib/render2d.js";
 import { itemInRoom, layerOf, placeOf, routeOf, stopsIn, validScope } from "../lib/scope.js";
 import { itemEntities } from "../lib/state.js";
@@ -413,10 +414,89 @@ export default class PlanView {
 
   // Names the overlapping rooms above the plan. The edit is not stopped.
 
+  // What is wrong on this floor, worked out once per change and kept to the room in scope.
+
+  warnings() {
+    const key = `${this.ctx.store.version}:${this.floorId}`;
+    if (this.warnKey !== key) {
+      this.warnKey = key;
+      this.warnAll = this.floor ? floorWarnings(this.floor, (id) => this.catalogue.byId[id]) : [];
+    }
+    const { room } = this.scope;
+    if (!room) return this.warnAll;
+    const inScope = (w) => (w.type === "room" ? w.id === room : itemInRoom(this.floor, room, model.findItem(this.floor, w.id) || { position: [NaN, NaN] }));
+    return this.warnAll.filter(inScope);
+  }
+
+  // What is wrong with where the selected item stands.
+
+  selectionClashes() {
+    const sel = this.selection;
+    const item = sel?.type === "item" && this.floor ? model.findItem(this.floor, sel.id) : null;
+    return item ? clashes(this.floor, item, (id) => this.catalogue.byId[id]) : [];
+  }
+
+  // Shows a warning's subject in the middle of the plan and selects it.
+
+  goTo(warning) {
+    this.select({ type: warning.type, id: warning.id });
+    const found = warning.type === "item" ? model.findItem(this.floor, warning.id) : null;
+    if (found && this.mode === "plan") this.canvas.centreOn(found.position);
+  }
+
+  // Moves an item to the nearest place where nothing is wrong.
+
+  repair(id) {
+    let moved = false;
+    this.ctx.store.edit((plan) => {
+      moved = model.moveToFree(model.findFloor(plan, this.floorId), id, (kind) => this.catalogue.byId[kind]);
+    });
+    if (!moved) this.ctx.toast("No free place nearby. Move it by hand.");
+  }
+
+  // Lists what is wrong above the plan. No edit is stopped.
+
   renderWarning() {
-    const pairs = this.mode === "plan" ? this.overlaps() : [];
-    this.warnEl.hidden = !pairs.length;
-    this.warnEl.textContent = pairs.map(([a, b]) => `${a.name || "A room"} and ${b.name || "a room"} overlap.`).join(" ");
+    const found = this.warnings();
+    this.warnEl.hidden = !found.length;
+    if (!found.length) return replace(this.warnEl);
+    const row = (w) =>
+      h(
+        "li",
+        { class: "warn-row" },
+        h("span", null, h("strong", null, `${w.name}: `), w.message),
+        button("Go to", () => this.goTo(w), "small", { icon: "mdi:crosshairs-gps" }),
+        w.repair ? button("Repair", () => this.repair(w.id), "small", { icon: "mdi:auto-fix" }) : null,
+      );
+    const list = h("details", { open: this.warnOpen === true, ontoggle: (ev) => (this.warnOpen = ev.target.open) }, h("summary", null, `${found.length} ${found.length === 1 ? "warning" : "warnings"}`), h("ul", { class: "warn-list" }, found.map(row)));
+    replace(this.warnEl, list);
+  }
+
+  // The picture this floor is traced from, or null. It stays in this browser.
+
+  traceFor(floorId = this.floorId) {
+    if (!floorId) return null;
+    if (!this.traces) this.traces = new Map();
+    if (!this.traces.has(floorId)) this.traces.set(floorId, loadPref(`trace.${floorId}`, null));
+    return this.traces.get(floorId);
+  }
+
+  setTrace(trace, floorId = this.floorId) {
+    if (!this.traces) this.traces = new Map();
+    this.traces.set(floorId, trace);
+    if (trace) savePref(`trace.${floorId}`, trace);
+    else removePref(`trace.${floorId}`);
+    this.renderAll();
+  }
+
+  // Red around a selected item that does not fit, and green while a drag finds a place that does.
+
+  fitOverlay() {
+    const sel = this.selection;
+    const item = sel?.type === "item" && this.floor ? model.findItem(this.floor, sel.id) : null;
+    if (!item || item.path) return null;
+    const fits = !this.selectionClashes().length;
+    return fits && this.interaction?.drag?.kind !== "move" ? null : overlay.fitMark(item, fits);
   }
 
   drawOverlay() {
@@ -430,7 +510,8 @@ export default class PlanView {
     const units = this.units;
     const draft = this.draft;
     const under = this.floor && this.underlayId !== this.floor.id ? model.findFloor(this.plan, this.underlayId) : null;
-    const marks = [under ? overlay.underlay(under) : null, overlay.overlapMarks(this.overlaps()), this.measureOverlay(px, units)];
+    const trace = this.traceFor();
+    const marks = [trace ? overlay.traceImage(trace) : null, under ? overlay.underlay(under) : null, overlay.overlapMarks(this.overlaps()), this.fitOverlay(), this.measureOverlay(px, units)];
     const grips = { active: this.activeHandle, shape: this.task === "floorplan" };
     if (!this.placing && this.tool !== "strip") marks.push(overlay.selectionMarks(this.floor, this.selection, px, units, grips));
     if (this.keyboardFocus) marks.push(overlay.focusRing(this.floor, this.selection, px));

@@ -44,6 +44,7 @@ const SHAPES = {
   five: "Five bulbs",
 };
 const STAIRS = "structure.stairs";
+const TRACE_PIXELS = 1600;
 const MIN_ROOM_SIDE = 300;
 const MIN_OPENING = 200;
 const MAX_ROOM_SIDE = 100_000;
@@ -245,6 +246,7 @@ export class Inspector {
       ),
       h("p", { class: "help" }, "Elevation is how high this floor's surface is above the ground floor's. A basement is below zero."),
       this.placeSection(floor),
+      this.traceSection(floor),
       this.section(
         `Rooms (${floor.rooms.length})`,
         floor.rooms.length
@@ -255,6 +257,81 @@ export class Inspector {
         ? this.section(`Items (${floor.items.length})`, this.list(floor.items.map((i) => ["item", i.id, i.name, i.entity_id ? "" : "No entity"])))
         : null,
     ];
+  }
+
+  // What is wrong with where the item stands, and a way out.
+
+  fitNote(item) {
+    const found = this.view.selectionClashes();
+    if (!found.length) return null;
+    return h(
+      "div",
+      { class: "fit-note" },
+      errorBox(found.map((clash) => clash.message), "warning"),
+      found.some((clash) => clash.code !== "outside") ? this.actions(button("Nearest free place", () => this.view.repair(item.id), "small", { icon: "mdi:auto-fix", "data-key": "item.free" })) : null,
+    );
+  }
+
+  // A picture of a floor plan to draw over. It is kept in this browser, not in the plan.
+
+  traceSection(floor) {
+    const view = this.view;
+    const trace = view.traceFor(floor.id);
+    const coord = { min: LIMITS.coord[0], max: LIMITS.coord[1] };
+    const pick = h("input", { type: "file", accept: "image/*", "aria-label": "Picture of a floor plan", "data-key": "trace.file", onchange: (ev) => this.readTrace(floor, ev.target.files[0]) });
+    if (!trace) {
+      return this.section("Trace a picture", pick, h("p", { class: "help" }, "Pick a photo or scan of a floor plan. It shows under the plan so that rooms can be drawn over it. The picture stays in this browser."));
+    }
+    const set = (patch) => view.setTrace({ ...trace, ...patch }, floor.id);
+    this.traceScale ||= { measured: 0, real: 0 };
+    const scale = this.traceScale;
+    const apply = () => {
+      view.setTrace(model.scaleTrace(trace, scale.measured, scale.real), floor.id);
+      this.traceScale = { measured: 0, real: 0 };
+    };
+    return this.section(
+      "Trace a picture",
+      h(
+        "div",
+        { class: "pair" },
+        this.length("trace.x", "Left edge (X)", trace.x, (v) => set({ x: v }), coord),
+        this.length("trace.y", "Top edge (Y)", trace.y, (v) => set({ y: v }), coord),
+      ),
+      this.number("trace.opacity", "Strength", Math.round((trace.opacity ?? 0.5) * 100), (v) => set({ opacity: v / 100 }), { min: 10, max: 100, unit: "%" }),
+      h("p", { class: "help" }, "To set the scale, measure a wall on the picture with the Measure tool. Enter what it measures and what it should be."),
+      h(
+        "div",
+        { class: "pair" },
+        this.length("trace.measured", "It measures", scale.measured, (v) => (scale.measured = v), { min: 0, max: LIMITS.coord[1] }),
+        this.length("trace.real", "It should be", scale.real, (v) => (scale.real = v), { min: 0, max: LIMITS.coord[1] }),
+      ),
+      this.actions(
+        button("Set the scale", apply, "small", { icon: "mdi:ruler", "data-key": "trace.scale" }),
+        button("Remove the picture", () => view.setTrace(null, floor.id), "small", { icon: "mdi:image-off-outline", "data-key": "trace.remove" }),
+      ),
+    );
+  }
+
+  // Reads a picture, shrinks it to fit the browser's storage and lays it
+  // over the floor, ten metres wide until its scale is set.
+
+  readTrace(floor, file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const shrink = Math.min(1, TRACE_PIXELS / Math.max(image.width, image.height));
+        const [w, h2] = [Math.round(image.width * shrink), Math.round(image.height * shrink)];
+        const sheet = document.createElement("canvas");
+        [sheet.width, sheet.height] = [w, h2];
+        sheet.getContext("2d").drawImage(image, 0, 0, w, h2);
+        const box = model.floorBox(floor);
+        this.view.setTrace({ src: sheet.toDataURL("image/jpeg", 0.7), w, h: h2, x: box ? box.x : 0, y: box ? box.y : 0, mm: (box ? box.w : 10_000) / w, opacity: 0.5 }, floor.id);
+      };
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
   }
 
   // Where the floor sits in the frame that every floor shares.
@@ -495,6 +572,7 @@ export class Inspector {
       passive && !item.entity_id ? null : entity,
       kind?.bulbs ? this.bulbsSection(item, change, hass) : null,
       this.readout("Location", room ? `${room.name}${zone ? `, ${zone.name}` : ""}` : "Outside every room"),
+      this.fitNote(item),
       this.sizeSection(item),
       this.distanceSection(item),
       this.lockNotes(item),

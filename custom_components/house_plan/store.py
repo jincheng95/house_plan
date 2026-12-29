@@ -15,9 +15,10 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import DOMAIN, EVENT_UPDATED, STORAGE_KEY, STORAGE_MINOR_VERSION, STORAGE_VERSION
+from .const import DOMAIN, EVENT_UPDATED, HISTORY_KEY, HISTORY_LIMIT, STORAGE_KEY, STORAGE_MINOR_VERSION, STORAGE_VERSION
 from .model import Issue, Plan, PlanError, Validation, validate
 from .resolve import PlanIndex
 
@@ -103,6 +104,8 @@ class PlanStore:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self._store = _PlanStorage(hass, STORAGE_VERSION, STORAGE_KEY, minor_version=STORAGE_MINOR_VERSION)
+        self._history: Store[dict[str, Any]] = Store(hass, 1, HISTORY_KEY)
+        self._points: list[dict[str, Any]] = []
         self._lock = asyncio.Lock()
         self._hub = async_get_hub(hass)
         self._swap(Plan(), Plan().to_dict())
@@ -126,10 +129,38 @@ class PlanStore:
         if raw is not None:
             plan, data, _ = await self._check(raw)
             self._swap(plan, data)
+        self._points = list((await self._history.async_load() or {}).get("points", []))
 
     async def async_remove(self) -> None:
-        """Delete the stored plan."""
+        """Delete the stored plan and its restore points."""
         await self._store.async_remove()
+        await self._history.async_remove()
+
+    def restore_points(self) -> list[dict[str, Any]]:
+        """The plans that earlier commits replaced, newest first, without the plans themselves."""
+        return [
+            {
+                "revision": point["revision"],
+                "saved_at": point["saved_at"],
+                "floors": len(point["plan"]["floors"]),
+                "rooms": sum(len(floor["rooms"]) for floor in point["plan"]["floors"]),
+                "items": sum(len(floor["items"]) for floor in point["plan"]["floors"]),
+            }
+            for point in reversed(self._points)
+        ]
+
+    async def async_restore(self, revision: int) -> int:
+        """Store the plan a restore point holds as a new commit. Returns the new revision.
+
+        The plan it replaces becomes a restore point itself. Raises `KeyError`
+        for a revision with no restore point.
+        """
+        async with self._lock:
+            point = next((entry for entry in self._points if entry["revision"] == revision), None)
+            if point is None:
+                raise KeyError(revision)
+            await self._commit(point["plan"], None)
+            return self.revision
 
     async def async_commit(self, raw: dict[str, Any], expected: int | None = None) -> int:
         """Validate and store a whole plan. Returns the new revision.
@@ -172,6 +203,9 @@ class PlanStore:
         plan.revision = data["revision"] = self.revision + 1
         await self._store.async_save(data)
         old = self.data
+        if old["floors"]:
+            self._points = [*self._points, {"revision": old["revision"], "saved_at": dt_util.utcnow().isoformat(), "plan": old}][-HISTORY_LIMIT:]
+            await self._history.async_save({"points": self._points})
         self._swap(plan, data)
         floors = changed_floors(old, data)
         self.hass.bus.async_fire(EVENT_UPDATED, {"revision": self.revision, "floors": floors})

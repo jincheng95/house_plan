@@ -68,6 +68,10 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - **Run around the room** lays a selected strip around its room as a closed loop, from the corner nearest LED 0. **Turn it round** runs it the other way.
    - **Route** lists every point of the strip with its height. Give two points the same place and different heights for a run that climbs a wall, such as a strip up a room corner.
    - A new wall item starts with its back gap locked, a ceiling item with its ceiling gap and a floor item with its height. A copy does not move along a locked side.
+   - A selected item that stands in another item, in a door's swing or through a wall shows red, and **Nearest free place** moves it clear. The plan lists every such warning with **Go to** and **Repair**.
+   - What stands on a table or a chest moves and turns with it.
+   - **Trace a picture** on a floor lays a photo or scan of a floor plan under the plan. Measure one known wall on it with the Measure tool to set its scale. The picture stays in the browser.
+   - **Settings → Restore points** lists the last 30 saved plans. Restoring one saves it as the plan.
    - **Cover** says how the LEDs meet the room. Bare shows each LED, a diffuser shows one even line, and a recessed strip, as in a drop ceiling, shows only its glow.
    - **First LED** is the number the controller gives the strip's first LED. Draw a second strip for a run on another output of the same controller, and start it where the first one ends.
    - Enter its LED count, then add a segment for each run of LEDs with its name, first LED and end. A selected strip shows each segment's name and LEDs on the plan.

@@ -37,7 +37,7 @@ def _snapshot(store: PlanStore) -> dict[str, Any]:
 @callback
 def async_setup_websocket(hass: HomeAssistant) -> None:
     """Register every command."""
-    for handler in (ws_plan_get, ws_plan_save, ws_plan_subscribe, ws_plan_validate, ws_catalogue_get, ws_suggest):
+    for handler in (ws_plan_get, ws_plan_save, ws_plan_subscribe, ws_plan_validate, ws_catalogue_get, ws_suggest, ws_history_list, ws_history_restore):
         websocket_api.async_register_command(hass, handler)
 
 
@@ -61,6 +61,33 @@ async def ws_plan_save(hass: HomeAssistant, connection: websocket_api.ActiveConn
         revision = await store.async_commit(msg["plan"], msg["revision"])
     except PlanChanged as err:
         connection.send_error(msg["id"], ERR_CHANGED, err.message)
+        return
+    except PlanError as err:
+        connection.send_error(msg["id"], ERR_INVALID, str(err))
+        return
+    connection.send_result(msg["id"], {"revision": revision})
+
+
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/history/list"})
+@callback
+def ws_history_list(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The restore points, newest first."""
+    if (store := _store(hass, connection, msg)) is None:
+        return
+    connection.send_result(msg["id"], {"points": store.restore_points()})
+
+
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/history/restore", probatio.Required("revision"): int})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_history_restore(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Store a restore point's plan as a new commit."""
+    if (store := _store(hass, connection, msg)) is None:
+        return
+    try:
+        revision = await store.async_restore(msg["revision"])
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No restore point has that revision")
         return
     except PlanError as err:
         connection.send_error(msg["id"], ERR_INVALID, str(err))

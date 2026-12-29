@@ -5,6 +5,7 @@
 import * as geo from "./geometry.js";
 import { layerOf } from "./scope.js";
 import { LIMITS, OPENING_DEFAULTS, SETTINGS, clamp, polygonProblem } from "./validate.js";
+import { nearestFree, ridersOf } from "./checks.js";
 
 export { PlanStore } from "./history.js";
 export { arrange, freeSpot, starter, starterCount } from "./layout.js";
@@ -824,7 +825,8 @@ export function addItem(plan, floorId, kind, at, props = {}) {
 
 export function moveItem(floor, itemId, dx, dy) {
   const item = findItem(floor, itemId);
-  if (item) shiftItem(item, Math.round(dx), Math.round(dy));
+  if (!item) return;
+  for (const thing of [item, ...ridersOf(floor, item)]) shiftItem(thing, Math.round(dx), Math.round(dy));
 }
 
 // Sets x, y or z; a strip's path moves with it.
@@ -833,14 +835,25 @@ export function setItemPosition(floor, itemId, position) {
   const item = findItem(floor, itemId);
   if (!item) return;
   const [dx, dy, dz] = [0, 1, 2].map((i) => Math.round(position[i] ?? item.position[i]) - item.position[i]);
-  item.position = [item.position[0] + dx, item.position[1] + dy, item.position[2] + dz];
-  if (item.path) item.path = item.path.map((p) => [p[0] + dx, p[1] + dy, (p[2] || 0) + dz]);
+
+  // What stands on the item comes with it.
+
+  for (const thing of [item, ...ridersOf(floor, item)]) {
+    thing.position = [thing.position[0] + dx, thing.position[1] + dy, thing.position[2] + dz];
+    if (thing.path) thing.path = thing.path.map((p) => [p[0] + dx, p[1] + dy, (p[2] || 0) + dz]);
+  }
 }
 
 export function rotateItem(floor, itemId, rotation) {
   const item = findItem(floor, itemId);
   if (!item) return;
   const next = ((Math.round(rotation) % 360) + 360) % 360;
+  const turn = next - item.rotation;
+  for (const rider of turn ? ridersOf(floor, item) : []) {
+    const [x, y] = geo.roundPoint(geo.rotate([rider.position[0], rider.position[1]], turn, [item.position[0], item.position[1]]));
+    rider.position = [x, y, rider.position[2]];
+    rider.rotation = (((rider.rotation + turn) % 360) + 360) % 360;
+  }
   if (item.path) {
     const c = [item.position[0], item.position[1]];
     item.path = item.path.map((p) => [...geo.roundPoint(geo.rotate(p, next - item.rotation, c)), p[2] || 0]);
@@ -1009,6 +1022,25 @@ export function setItemVariant(plan, floor, itemId, kind, entry) {
   item.size = [...(entry ? entry.size : kind.size)];
   if (kind.full_height) item.size[2] = ceilingAt(plan, floor, item.position);
   item.position[2] = Math.round(mountZ(kind, item.size[2], ceilingAt(plan, floor, item.position)));
+}
+
+// Moves an item to the nearest place in its room where nothing is wrong.
+// False when there is none nearby.
+
+export function moveToFree(floor, itemId, kindOf) {
+  const item = findItem(floor, itemId);
+  const to = item && nearestFree(floor, item, kindOf);
+  if (!to) return false;
+  setItemPosition(floor, itemId, [to[0], to[1], null]);
+  return true;
+}
+
+// A picture to trace, stretched so that a length that measures `measured`
+// on it comes out as `real`. Its top left corner stays where it is.
+
+export function scaleTrace(trace, measured, real) {
+  if (!(measured > 0) || !(real > 0)) return trace;
+  return { ...trace, mm: (trace.mm * real) / measured };
 }
 
 export function deleteItem(floor, itemId) {

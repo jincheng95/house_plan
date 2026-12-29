@@ -442,6 +442,18 @@ export function focusRing(floor, selection, px) {
   return s("rect", { class: "ov-focus", x: box.x - pad, y: box.y - pad, width: box.w + 2 * pad, height: box.h + 2 * pad, rx: 4 * px });
 }
 
+// The outline of an item that fits where it stands, or does not.
+
+export function fitMark(item, fits) {
+  return s("polygon", { class: fits ? "ov-fit" : "ov-fit ov-clash", points: points(geo.itemCorners(item)) });
+}
+
+// A picture to trace, under everything the editor draws.
+
+export function traceImage(trace) {
+  return s("image", { class: "ov-trace", href: trace.src, x: trace.x, y: trace.y, width: trace.w * trace.mm, height: trace.h * trace.mm, opacity: trace.opacity ?? 0.5, preserveAspectRatio: "none" });
+}
+
 // A tint over the floor two rooms share: one room's shape, clipped to the other's.
 
 export function overlapMarks(pairs) {

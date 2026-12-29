@@ -33,6 +33,19 @@ export class Api {
     return this.ws("plan/validate", { plan });
   }
 
+  // `[{ revision, saved_at, floors, rooms, items }]`, newest first: the plans
+  // that earlier saves replaced.
+
+  async restorePoints() {
+    return (await this.ws("history/list")).points;
+  }
+
+  // Stores a restore point's plan as a new save. `{ revision }`
+
+  restore(revision) {
+    return this.ws("history/restore", { revision });
+  }
+
   // The catalogue with lookups added.
 
   async catalogue() {

@@ -15,6 +15,7 @@ export default class SettingsView {
     this.planEl = h("div");
     this.starterEl = h("div");
     this.transferEl = h("div");
+    this.historyEl = h("div");
     this.resultEl = h("div", { class: "import-result" });
     this.pasted = "";
     this.checked = null;
@@ -25,12 +26,59 @@ export default class SettingsView {
       h("section", { class: "card" }, h("h2", null, "Plan settings"), this.planEl),
       h("section", { class: "card" }, h("h2", null, "Start from Home Assistant"), this.starterEl),
       h("section", { class: "card" }, h("h2", null, "Import and export"), this.transferEl),
+      h("section", { class: "card" }, h("h2", null, "Restore points"), this.historyEl),
     );
   }
 
   async show() {
     this.renderTransfer();
     this.render();
+    this.renderHistory();
+  }
+
+  // The plans that earlier saves replaced. Restoring one saves it as the plan.
+
+  async renderHistory() {
+    let points = [];
+    try {
+      points = await this.ctx.api.restorePoints();
+    } catch (err) {
+      replace(this.historyEl, h("p", { class: "muted" }, this.ctx.errorText(err)));
+      return;
+    }
+    const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    replace(
+      this.historyEl,
+      h("p", { class: "muted" }, "Each save keeps the plan it replaces, up to 30 of them. Restoring one saves it as the plan, and the plan you have now becomes a restore point."),
+      points.length
+        ? h(
+            "ul",
+            { class: "points" },
+            points.map((point) =>
+              h(
+                "li",
+                { class: "point" },
+                h("span", null, h("strong", null, `Revision ${point.revision}`), h("span", { class: "muted" }, ` · replaced ${when(point.saved_at)} · ${count(point.rooms, "room")}, ${count(point.items, "item")}`)),
+                button("Restore", () => this.restore(point), "small", { icon: "mdi:history", "data-key": `restore.${point.revision}` }),
+              ),
+            ),
+          )
+        : h("p", { class: "muted" }, "No restore points yet. The next save makes the first one."),
+    );
+  }
+
+  async restore(point) {
+    const text = `The plan goes back to revision ${point.revision}. ${this.ctx.store.dirty ? "Your unsaved changes are lost. " : ""}The plan you have now is kept as a restore point.`;
+    if (!(await this.ctx.confirm({ title: "Restore this plan?", text, action: "Restore" }))) return;
+    try {
+      await this.ctx.api.restore(point.revision);
+      await this.ctx.reload();
+      this.ctx.toast(`Restored revision ${point.revision}.`);
+    } catch (err) {
+      this.ctx.toast(this.ctx.errorText(err));
+    }
+    this.renderHistory();
   }
 
   storeChanged() {

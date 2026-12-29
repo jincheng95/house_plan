@@ -445,6 +445,8 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .side-body { flex: 1; min-height: 0; overflow: auto; padding: var(--ha-space-4); }
 .side-section { border-top: 1px solid var(--divider-color); margin-top: var(--ha-space-3); }
 .side-actions { margin-top: var(--ha-space-4); }
+.points { list-style: none; margin: 0; padding: 0; }
+.point { display: flex; align-items: center; justify-content: space-between; gap: var(--ha-space-3); padding: var(--ha-space-2) 0; border-top: 1px solid var(--divider-color); }
 .route-row { display: grid; grid-template-columns: 1.2em repeat(3, minmax(0, 1fr)) var(--hp-target); gap: var(--ha-space-1); align-items: end; }
 .route-row + .route-row .field-label { display: none; }
 .route-index { color: var(--secondary-text-color); padding-bottom: var(--ha-space-2); }
@@ -453,6 +455,13 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .lock-toggle { color: var(--secondary-text-color); width: 1.5rem; height: 1.5rem; min-width: 0; padding: 0; --mdc-icon-size: 0.875rem; }
 .lock-toggle.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
 .lockable input:disabled, .lock-field input:disabled { color: var(--secondary-text-color); -webkit-text-fill-color: var(--secondary-text-color); opacity: 1; cursor: not-allowed; }
+.ov-fit { fill: color-mix(in srgb, var(--success-color) 16%, transparent); stroke: var(--success-color); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.ov-fit.ov-clash { fill: color-mix(in srgb, var(--error-color) 18%, transparent); stroke: var(--error-color); stroke-dasharray: 6 4; }
+.ov-trace { pointer-events: none; }
+.warn-list { list-style: none; margin: var(--ha-space-2) 0 0; padding: 0; max-height: 14rem; overflow: auto; }
+.warn-row { display: flex; align-items: center; gap: var(--ha-space-2); padding: var(--ha-space-1) 0; }
+.warn-row > span { flex: 1; min-width: 0; }
+.stage-warning summary { cursor: pointer; font-weight: var(--ha-font-weight-medium); }
 .ov-under path { fill: none; stroke: var(--accent-color); stroke-width: 1.5px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ha-space-2); }
 .triple { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ha-space-2); align-items: end; }
