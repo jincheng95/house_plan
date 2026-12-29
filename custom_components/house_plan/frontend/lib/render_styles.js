@@ -141,6 +141,7 @@ ${CATEGORY_STYLES}
 /* Strips */
 .hp-strip-base { fill: none; stroke: var(--hp-line); stroke-width: 4px; stroke-dasharray: 1 5; }
 .hp-strip-lit { fill: none; stroke-width: 4px; }
+.hp-strip-riser { fill: var(--hp-card); stroke: var(--hp-line); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
 .hp-item.hp-picked .hp-strip-base { stroke: var(--primary-color); }
 
 /* Light */

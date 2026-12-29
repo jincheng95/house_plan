@@ -445,6 +445,9 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .side-body { flex: 1; min-height: 0; overflow: auto; padding: var(--ha-space-4); }
 .side-section { border-top: 1px solid var(--divider-color); margin-top: var(--ha-space-3); }
 .side-actions { margin-top: var(--ha-space-4); }
+.route-row { display: grid; grid-template-columns: 1.2em repeat(3, minmax(0, 1fr)) var(--hp-target); gap: var(--ha-space-1); align-items: end; }
+.route-row + .route-row .field-label { display: none; }
+.route-index { color: var(--secondary-text-color); padding-bottom: var(--ha-space-2); }
 .lockable { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--ha-space-1); align-items: end; }
 .lock-toggle { color: var(--secondary-text-color); }
 .lock-toggle.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }

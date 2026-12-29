@@ -25,6 +25,49 @@ export const ceiling_light = {
   },
 };
 
+// A ceiling fixture with several bulbs on one canopy. Each bulb takes its
+// own state from `state.bulbs`, numbered from 1 at the top and on clockwise.
+
+const BULBS = { two: 2, three: 3, four: 4, five: 5 };
+
+export const bulbCount = (item) => BULBS[item.shape] || 3;
+
+function bulbSpots(item) {
+  const r = Math.min(item.size[0], item.size[1]) / 2;
+  const count = bulbCount(item);
+  return [...Array(count)].map((_, i) => {
+    const turn = (i / count) * Math.PI * 2 - Math.PI / 2;
+    return { x: Math.cos(turn) * r * 0.6, y: Math.sin(turn) * r * 0.6, r: r * 0.36, n: i + 1 };
+  });
+}
+
+const bulbState = (state, n) => (state.bulbs && state.bulbs[n]) || state;
+
+export const multi_light = {
+  top(item, state) {
+    const r = Math.min(item.size[0], item.size[1]) / 2;
+    return g(
+      null,
+      bulbSpots(item).map((spot) => path(moveTo(0, 0) + lineTo(spot.x, spot.y), "hp-d")),
+      circle(0, 0, r * 0.3, "hp-b3"),
+      bulbSpots(item).map((spot) => lit(bulbState(state, spot.n), circle(spot.x, spot.y, spot.r))),
+      rays(state, r * 1.16, r * 1.4), effectRing(state, r * 1.62),
+    );
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const r = Math.min(w, d) / 2;
+    const b = build(env);
+    b.cylinder(0, 0, r * 0.3, h * 0.82, h, "hp-b3");
+    for (const spot of bulbSpots(item)) {
+      b.cylinder(spot.x, spot.y, spot.r * 0.4, h * 0.6, h * 0.82, "hp-b3");
+      lit(bulbState(state, spot.n), b.frustum(spot.x, spot.y, spot.r * 0.55, 0, spot.r, h * 0.6));
+    }
+    return b.done();
+  },
+};
+
 export const pendant_light = {
   top(item, state) {
     const r = Math.min(item.size[0], item.size[1]) / 2;

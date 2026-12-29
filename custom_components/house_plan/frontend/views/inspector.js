@@ -9,6 +9,8 @@ import { areaPicker, entityName, entityPicker, floorPicker } from "../lib/ha.js"
 import * as model from "../lib/model.js";
 import { loadPref, savePref } from "../lib/prefs.js";
 import { floorsFromTop, itemInRoom } from "../lib/scope.js";
+import { modelFor } from "../symbols/index.js";
+import { bulbCount } from "../symbols/lighting.js";
 import { formatArea } from "../lib/units.js";
 
 const LIMITS = model.LIMITS;
@@ -36,6 +38,10 @@ const SHAPES = {
   back: "Head on the back wall",
   left: "Head on the left end",
   right: "Head on the right end",
+  two: "Two bulbs",
+  three: "Three bulbs",
+  four: "Four bulbs",
+  five: "Five bulbs",
 };
 const STAIRS = "structure.stairs";
 const MIN_ROOM_SIDE = 300;
@@ -484,14 +490,17 @@ export class Inspector {
     return [
       this.text("item.name", "Name", item.name, (name) => name && patch({ name })),
       field("Kind", kindSelect),
+      this.variantField(item, kind),
       kind?.shapes ? this.shapeField(item, kind, patch) : null,
       passive && !item.entity_id ? null : entity,
+      kind?.bulbs ? this.bulbsSection(item, change, hass) : null,
       this.readout("Location", room ? `${room.name}${zone ? `, ${zone.name}` : ""}` : "Outside every room"),
       this.sizeSection(item),
       this.distanceSection(item),
       this.lockNotes(item),
       item.path ? this.positionSection(item, room) : null,
       item.strip ? this.stripSection(item, change) : null,
+      item.path ? this.routeSection(item, change, room) : null,
       item.strip ? this.segmentsSection(item, change, hass) : null,
       item.kind === STAIRS
         ? field(
@@ -500,11 +509,11 @@ export class Inspector {
             "The floor these stairs reach.",
           )
         : null,
-      this.text("item.model", "Model", item.model, (v) => patch({ model: v }), { placeholder: "Optional" }),
       checkbox(item.locked, (locked) => patch({ locked }), "Lock in place", { "data-key": "item.locked" }),
       this.advancedSection(
         passive && !item.entity_id ? entity : null,
         item.light ? this.lightSection(item, change) : null,
+        this.text("item.model", "Model", item.model, (v) => patch({ model: v }), { placeholder: "Optional" }),
         this.rolesSection(item, change, hass),
         item.path ? null : this.positionSection(item, room),
         this.absoluteSection(item),
@@ -515,6 +524,71 @@ export class Inspector {
         button("Delete", () => this.view.deleteSelection(), "danger", { icon: "mdi:delete-outline" }),
       ),
     ];
+  }
+
+  // The products the catalogue lists for this kind, each with its own size
+  // and drawing. Generic is the kind's own.
+
+  variantField(item, kind) {
+    const catalogue = this.view.catalogue;
+    const variants = kind ? model.variantsOf(catalogue, kind.id) : [];
+    if (!variants.length) return null;
+    const label = (entry) => entry.names[entry.names.length - 1];
+    const current = modelFor(kind.id, item.model, catalogue);
+    const options = [{ value: "", text: "Generic" }, ...variants.map((entry) => ({ value: entry.names[0], text: label(entry) }))];
+    const set = (value) => this.edit((f, plan) => model.setItemVariant(plan, f, item.id, kind, variants.find((entry) => entry.names[0] === value) || null));
+    return field("Variant", select(options, current ? current.names[0] : "", set, { "data-key": "item.variant" }), "A variant has its own size and drawing.");
+  }
+
+  // One light entity for each bulb of a fixture that holds several.
+
+  bulbsSection(item, change, hass) {
+    const set = (role) => (value) =>
+      change((target) => {
+        if (value) target.entities[role] = value;
+        else delete target.entities[role];
+      });
+    const bulbs = [...Array(bulbCount(item))].map((_, i) => `bulb_${i + 1}`);
+    return this.section(
+      "Bulbs",
+      bulbs.map((role, i) =>
+        field(
+          `Bulb ${i + 1}`,
+          h("span", { "data-key": `item.${role}` }, entityPicker({ hass, value: item.entities?.[role] || null, domains: ["light"], label: `Bulb ${i + 1}`, onChange: set(role) })),
+        ),
+      ),
+      h("p", { class: "help" }, "Each bulb shows its own state. Bulb 1 is at the top of the drawing and the rest follow clockwise. Entity can hold a group of them all."),
+    );
+  }
+
+  // Every point of a strip's route, with its height. Two points at the same
+  // place with different heights make a run that climbs the wall.
+
+  routeSection(item, change, room) {
+    const box = room ? geo.bbox(room.polygon) : { x: 0, y: 0 };
+    const origin = [box.x, box.y, 0];
+    const names = ["Across (X)", "Down (Y)", "Height"];
+    const limits = [0, 1, 2].map((axis) => (axis === 2 ? { min: LIMITS.itemZ[0], max: LIMITS.itemZ[1] } : { min: LIMITS.coord[0], max: LIMITS.coord[1] }));
+    const cell = (p, index, axis) =>
+      this.length(`route.${index}.${axis}`, index ? `${names[axis]}` : names[axis], (p[axis] || 0) - origin[axis], (v) => change((target) => model.setStripPoint(target, index, axis, v + origin[axis])), limits[axis]);
+    const closed = model.stripClosed(item);
+    const shown = closed ? item.path.slice(0, -1) : item.path;
+    return this.section(
+      "Route",
+      shown.map((p, index) =>
+        h(
+          "div",
+          { class: "route-row" },
+          h("span", { class: "route-index" }, String(index + 1)),
+          [0, 1, 2].map((axis) => cell(p, index, axis)),
+          item.path.length > 2 && !closed
+            ? iconButton("mdi:close", `Remove point ${index + 1}`, () => change((target) => model.removeStripPoint(target, index)))
+            : h("span", null),
+        ),
+      ),
+      closed ? null : this.actions(button("Add a point", () => change((target) => model.addStripPoint(target)), "small", { icon: "mdi:plus", "data-key": "route.add" })),
+      h("p", { class: "help" }, "Point 1 is the strip's first LED. Give two points the same place and different heights for a run that climbs the wall."),
+    );
   }
 
   // The outline of a kind that comes in several. The plan stores nothing for the default.
@@ -695,8 +769,10 @@ export class Inspector {
         "div",
         { class: "row tight bottom" },
         this.number("strip.count", "LED count", strip.led_count, (v) => change((target) => (target.strip.led_count = Math.round(v))), { min, max }),
-        checkbox(strip.reversed, (v) => change((target) => (target.strip.reversed = v)), "LED 0 at the far end", { "data-key": "strip.reversed" }),
+        this.number("strip.first", "First LED", strip.first_led || 0, (v) => change((target) => (target.strip.first_led = Math.round(v))), { min: 0, max }),
       ),
+      checkbox(strip.reversed, (v) => change((target) => (target.strip.reversed = v)), "First LED at the far end", { "data-key": "strip.reversed" }),
+      h("p", { class: "help" }, "First LED is the number the controller gives this strip's first LED. A second strip on the same controller starts where the first one ends."),
       this.actions(
         room ? button("Run around the room", () => change((target) => model.loopStrip(target, room, inset)), "outline", { icon: "mdi:vector-square", title: `Lays the strip around ${room.name || "the room"} as a closed loop, starting at the corner nearest LED 0` }) : null,
         button("Turn it round", () => change((target) => model.reverseStrip(target)), "outline", { icon: "mdi:swap-horizontal", title: "Runs the strip the other way from the same start" }),
@@ -711,12 +787,13 @@ export class Inspector {
     const strip = item.strip;
     const segment = (index, key) => (value) => change((target) => (target.strip.segments[index][key] = value));
     const count = (key, label, value, commit) => {
-      const onchange = (ev) => ev.target.value !== "" && commit(Math.min(strip.led_count, Math.max(0, Math.round(Number(ev.target.value)))));
-      const props = { type: "number", class: "count", "data-key": key, "aria-label": label, title: label, value, min: 0, max: strip.led_count, step: 1 };
+      const [low, high] = [strip.first_led || 0, (strip.first_led || 0) + strip.led_count];
+      const onchange = (ev) => ev.target.value !== "" && commit(Math.min(high, Math.max(low, Math.round(Number(ev.target.value)))));
+      const props = { type: "number", class: "count", "data-key": key, "aria-label": label, title: label, value, min: low, max: high, step: 1 };
       return h("input", { ...props, onchange });
     };
     const nextId = strip.segments.reduce((top, seg) => Math.max(top, seg.id + 1), 0);
-    const add = () => change((target) => target.strip.segments.push({ id: nextId, name: "", start: 0, stop: target.strip.led_count, entity_id: null }));
+    const add = () => change((target) => target.strip.segments.push({ id: nextId, name: "", start: target.strip.first_led || 0, stop: (target.strip.first_led || 0) + target.strip.led_count, entity_id: null }));
     const name = (seg, index) =>
       h("input", { type: "text", "data-key": `seg.${index}.name`, "aria-label": "Segment name", placeholder: `Segment ${seg.id}`, value: seg.name || "", maxlength: 60, onchange: (ev) => segment(index, "name")(ev.target.value.trim()) });
     const picker = (seg, index) =>

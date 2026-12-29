@@ -109,6 +109,7 @@ function normaliseItem(item, catalogue) {
     strip: item.strip
       ? {
           led_count: item.strip.led_count,
+          first_led: item.strip.first_led ?? 0,
           reversed: item.strip.reversed ?? false,
           segments: list(item.strip.segments).map((seg) => ({ ...seg, name: seg.name ?? "", entity_id: seg.entity_id ?? null })),
         }
@@ -148,8 +149,9 @@ function itemProblems(item, path, fail) {
   const count = item.strip.led_count;
   if (!within(count, LIMITS.ledCount)) fail(`${path}.strip.led_count`, `${name}: the LED count must be ${span(LIMITS.ledCount, "")}.`);
   item.strip.segments.forEach((seg, n) => {
-    if (!(seg.start >= 0 && seg.start < seg.stop && seg.stop <= count)) {
-      fail(`${path}.strip.segments.${n}`, `${name}: segment ${seg.id} must start before it ends and stay within the LED count.`);
+    const first = item.strip.first_led || 0;
+    if (!(seg.start >= first && seg.start < seg.stop && seg.stop <= first + count)) {
+      fail(`${path}.strip.segments.${n}`, `${name}: segment ${seg.id} must start before it ends and stay within the strip's LEDs.`);
     }
   });
 }

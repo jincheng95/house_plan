@@ -162,6 +162,7 @@ class Strip:
     led_count: int
     reversed: bool
     segments: list[Segment]
+    first_led: int = 0
 
 
 @dataclass(slots=True)
@@ -590,10 +591,11 @@ class _Check:
     def strip(self, raw: Any, path: str) -> Strip | None:
         if raw is None:
             return None
-        data = self.table(raw, path, ("led_count", "reversed", "segments"))
+        data = self.table(raw, path, ("led_count", "reversed", "segments", "first_led"))
         if data is None:
             return None
         led_count = self.number(data, "led_count", path, LED_COUNT)
+        first = self.number(data, "first_led", path, (0, LED_COUNT[1]), 0)
         segments = []
         seen: set[int] = set()
         for p, entry in self.records(data, "segments", path):
@@ -610,10 +612,10 @@ class _Check:
             if segment.id in seen:
                 self.fail(f"{p}.id", "is used by another segment of this strip")
             seen.add(segment.id)
-            if not segment.start < segment.stop <= led_count:
-                self.fail(f"{p}.stop", "must be after start and within led_count")
+            if not first <= segment.start < segment.stop <= first + led_count:
+                self.fail(f"{p}.stop", "must be after start and within the strip's LEDs")
             segments.append(segment)
-        return Strip(led_count, self.flag(data, "reversed", path), segments)
+        return Strip(led_count, self.flag(data, "reversed", path), segments, first)
 
     def links(self, plan: Plan) -> None:
         """Check that every stairs link names another floor of the plan."""

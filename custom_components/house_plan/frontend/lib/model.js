@@ -775,7 +775,7 @@ export function keepHung(plan, floor, kindOf, change) {
   return out;
 }
 
-const DEFAULT_STRIP = { led_count: 60, reversed: false, segments: [] };
+const DEFAULT_STRIP = { led_count: 60, first_led: 0, reversed: false, segments: [] };
 
 export function addItem(plan, floorId, kind, at, props = {}) {
   const floor = findFloor(plan, floorId);
@@ -981,6 +981,26 @@ export function setItemKind(plan, floor, itemId, kind) {
   }
 }
 
+// The products the catalogue lists for a kind. Each one is a variant of it,
+// with its own size and drawing.
+
+export function variantsOf(catalogue, kindId) {
+  return ((catalogue && catalogue.models) || []).filter((entry) => entry.kind === kindId);
+}
+
+// Makes the item one variant of its kind, or the plain kind when `entry` is
+// null. The item takes that variant's size and stands at the height it mounts at.
+
+export function setItemVariant(plan, floor, itemId, kind, entry) {
+  const item = findItem(floor, itemId);
+  if (!item || !kind) return;
+  item.model = entry ? entry.names[0] : "";
+  if (item.path) return;
+  item.size = [...(entry ? entry.size : kind.size)];
+  if (kind.full_height) item.size[2] = ceilingAt(plan, floor, item.position);
+  item.position[2] = Math.round(mountZ(kind, item.size[2], ceilingAt(plan, floor, item.position)));
+}
+
 export function deleteItem(floor, itemId) {
   floor.items = floor.items.filter((i) => i.id !== itemId);
 }
@@ -993,6 +1013,32 @@ export function setStripPath(item, path) {
   item.position = [Math.round(box.x + box.w / 2), Math.round(box.y + box.h / 2), Math.min(...item.path.map((p) => p[2]))];
   item.size = [clamp(Math.round(geo.pathLength(item.path)), LIMITS.linearLength), item.size[1], item.size[2]];
   item.rotation = 0;
+}
+
+// Sets one coordinate of one point of a strip: 0 across, 1 down, 2 height.
+// The two ends of a closed loop move as one.
+
+export function setStripPoint(item, index, axis, value) {
+  const path = item.path.map((p) => [...p]);
+  if (!path[index]) return;
+  const last = path.length - 1;
+  const twin = stripClosed(item) && (index === 0 || index === last) ? [0, last] : [index];
+  for (const i of twin) path[i][axis] = Math.round(value);
+  setStripPath(item, path);
+}
+
+// Adds a point half a metre past the strip's end, on the line of its last run.
+
+export function addStripPoint(item) {
+  const [prev, last] = item.path.slice(-2);
+  const run = [0, 1, 2].map((i) => (last[i] || 0) - (prev[i] || 0));
+  const len = Math.hypot(...run) || 1;
+  setStripPath(item, [...item.path, [0, 1, 2].map((i) => (last[i] || 0) + (run[i] / len) * 500)]);
+}
+
+export function removeStripPoint(item, index) {
+  if (item.path.length <= 2) return;
+  setStripPath(item, item.path.filter((_, i) => i !== index));
 }
 
 // True for a strip whose path ends where it began.

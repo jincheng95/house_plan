@@ -220,6 +220,30 @@ export function normalise(stateObj, extra = {}) {
   return out;
 }
 
+// The lights under the roles `bulb_1`, `bulb_2` and so on, by number.
+function bulbStates(extra) {
+  const bulbs = {};
+  for (const [role, stateObj] of Object.entries(extra)) {
+    const found = /^bulb_(\d+)$/.exec(role);
+    if (found) bulbs[Number(found[1])] = normalise(stateObj);
+  }
+  return bulbs;
+}
+
+// Adds each bulb's state to a fixture's. A fixture with no entity of its own
+// is on when any bulb is, and takes the brightest bulb's level and colour.
+function applyBulbs(out, extra, own) {
+  const bulbs = bulbStates(extra);
+  const all = Object.values(bulbs);
+  if (!all.length) return out;
+  out.bulbs = bulbs;
+  if (own) return out;
+  out.available = all.some((bulb) => bulb.available);
+  const lead = all.filter((bulb) => bulb.on).sort((a, b) => b.level - a.level)[0];
+  if (lead) Object.assign(out, { on: true, level: lead.level, color: lead.color, kelvin: lead.kelvin, effect: lead.effect });
+  return out;
+}
+
 // The normalised state of a plan item. An item with no entity is a plain
 // object that is always "available"; one whose entity is missing is not.
 export function itemState(item, states, live = true) {
@@ -231,9 +255,9 @@ export function itemState(item, states, live = true) {
   if (!item.entity_id) {
     const out = blank();
     applyExtra(out, extra);
-    return out;
+    return applyBulbs(out, extra, false);
   }
-  return normalise(states ? states[item.entity_id] : null, extra);
+  return applyBulbs(normalise(states ? states[item.entity_id] : null, extra), extra, true);
 }
 
 // Every entity id an item reads, for change detection.

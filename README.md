@@ -46,6 +46,8 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - An item placed or dragged near a wall sits flush on the wall. Hold Alt to place it freely.
    - Select an item to see its gap to each wall. Click a gap, type a length, and the item moves to match.
    - Each size, gap and height has a lock. A locked one keeps its value, and a change to another on the same line is taken up by the one left unlocked. With two of the three locked, the third cannot change until one is unlocked.
+   - **Variant** on an item picks one of the products the house lists for that kind in `models.json`. A variant has its own size and drawing, and Generic is the kind's own.
+   - A **Multi-bulb ceiling light** holds two to five bulbs on one canopy. Its Bulbs section takes one light entity per bulb, and each bulb shows its own colour.
    - Two items can share one entity, such as two pendants on one switch. Place both and pick the same entity for each.
    - The rulers along the top and left edges count from the room's top left corner. They mark the pointer and shade the span of the item you place or select. The ruler button over the plan hides them.
 6. Add furniture and anything else that is not in Home Assistant with the **Furniture** tool. The editor opens the view that suits the item, and you can switch view before you place it.
@@ -63,6 +65,8 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - Select a window in 3D to drag its lower and upper edges.
 7. For an LED strip, use the LED strip tool. Hold and drag each straight run, starting at LED 0. Each run carries on from the end of the last. Let go on the first point to close the loop, or press Enter to finish.
    - **Run around the room** lays a selected strip around its room as a closed loop, from the corner nearest LED 0. **Turn it round** runs it the other way.
+   - **Route** lists every point of the strip with its height. Give two points the same place and different heights for a run that climbs a wall, such as a strip up a room corner.
+   - **First LED** is the number the controller gives the strip's first LED. Draw a second strip for a run on another output of the same controller, and start it where the first one ends.
    - Enter its LED count, then add a segment for each run of LEDs with its name, first LED and end. A selected strip shows each segment's name and LEDs on the plan.
    - A shower fills the room's height, and its Shape sets which wall the head hangs from. A glass screen is an item of its own.
 8. Press **Save**.

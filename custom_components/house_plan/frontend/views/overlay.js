@@ -173,7 +173,8 @@ function stripMarks(item, px) {
   const strip = item.strip;
   const count = strip?.led_count;
   if (!count) return [];
-  const at = (led) => geo.pointAlong(item.path, strip.reversed ? 1 - led / count : led / count);
+  const first = strip.first_led || 0;
+  const at = (led) => geo.pointAlong(item.path, strip.reversed ? 1 - (led - first) / count : (led - first) / count);
   const ends = new Set();
   const pills = [];
   for (const seg of strip.segments || []) {
@@ -193,7 +194,7 @@ function itemMarks(item, px) {
       s("polyline", { class: "ov-outline open", points: points(item.path) }),
       ...item.path.map((p, index) => (closed && index === last ? null : handle("path", p, px, { index }))),
       ...stripMarks(item, px),
-      label(geo.add(zero, [0, -LABEL_GAP * px]), "LED 0", px),
+      label(geo.add(zero, [0, -LABEL_GAP * px]), `LED ${item.strip?.first_led || 0}`, px),
     ];
   }
   const [w, d] = item.size;

@@ -318,8 +318,9 @@ export function stripParts(item, states, live) {
   const own = ((strip && strip.segments) || []).filter((seg) => seg.entity_id && count > 0);
   if (!own.length) return [{ from: 0, to: 1, state: main }];
   return own.map((seg) => {
-    let from = seg.start / count;
-    let to = seg.stop / count;
+    const first = strip.first_led || 0;
+    let from = (seg.start - first) / count;
+    let to = (seg.stop - first) / count;
     if (strip.reversed) [from, to] = [1 - to, 1 - from];
     const state = live ? normalise(states[seg.entity_id]) : main;
     return { from: Math.max(0, from), to: Math.min(1, to), state };
@@ -514,10 +515,20 @@ function openingsLayer(ctx, floor, walls) {
 // A strip drawn along its path. Each part takes its own colour when lit.
 function stripNode(ctx, item) {
   const out = [s("path", { d: polyPath(item.path.map((p) => [p[0], p[1]]), false), class: "hp-strip-base" })];
+
+  // A run that climbs a wall has no length in the plan, so a ring marks it.
+
+  const upright = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]) < 1;
+  const ring = (p, attrs) => s("circle", { cx: p[0], cy: p[1], r: 4 / ctx.scale, ...attrs });
+  item.path.forEach((p, i) => {
+    if (i && upright(item.path[i - 1], p)) out.push(ring(p, { class: "hp-strip-riser" }));
+  });
   for (const part of stripParts(item, ctx.states, ctx.live)) {
     if (!part.state.on || !part.state.color) continue;
     const piece = slicePath(item.path, part.from, part.to).map((p) => [p[0], p[1]]);
-    out.push(s("path", { d: polyPath(piece, false), class: "hp-strip-lit", stroke: part.state.color, "stroke-opacity": 0.5 + 0.5 * part.state.level }));
+    const opacity = 0.5 + 0.5 * part.state.level;
+    if (upright(piece[0], piece[piece.length - 1])) out.push(ring(piece[0], { class: "hp-strip-riser", fill: part.state.color, "fill-opacity": opacity }));
+    else out.push(s("path", { d: polyPath(piece, false), class: "hp-strip-lit", stroke: part.state.color, "stroke-opacity": opacity }));
   }
   return out;
 }

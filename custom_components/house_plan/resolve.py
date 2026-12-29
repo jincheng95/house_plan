@@ -296,8 +296,11 @@ def _unit(vector: list[float]) -> list[float]:
 
 
 def _along(strip: dict[str, Any], length: float, led: int) -> float:
-    """How far along its path a strip's LED sits. A reversed strip counts from the far end."""
-    along = min(led * length / strip["led_count"], length)
+    """How far along its path a strip's LED sits. A reversed strip counts from the far end.
+
+    `first_led` is the number of the strip's first LED on its controller.
+    """
+    along = min(max(led - strip.get("first_led", 0), 0) * length / strip["led_count"], length)
     return length - along if strip["reversed"] else along
 
 
@@ -316,7 +319,7 @@ def strip_view(item: dict[str, Any], room: dict[str, Any], ceiling: int) -> dict
     view: dict[str, Any] = {"path": [geometry.whole(p) for p in path], "length": round(length), "led_count": None, "pitch": None, "reversed": False, "closed": len(path) > 3 and path[0] == path[-1], "segments": []}
     if strip is None:
         return view
-    view |= {"led_count": strip["led_count"], "pitch": round(length / strip["led_count"], 2), "reversed": strip["reversed"]}
+    view |= {"first_led": strip.get("first_led", 0), "led_count": strip["led_count"], "pitch": round(length / strip["led_count"], 2), "reversed": strip["reversed"]}
     for segment in strip["segments"]:
         start, stop = (geometry.whole(geometry.point_along(path, _along(strip, length, segment[key]))) for key in ("start", "stop"))
         ends = sorted(_along(strip, length, segment[key]) for key in ("start", "stop"))
