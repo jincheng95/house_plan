@@ -492,6 +492,13 @@ export function measureMarks(a, b, px, units) {
 
 // The footprint of an item about to be placed.
 
+// The room outlines of another floor, drawn under the one being edited.
+
+export function underlay(floor) {
+  const outline = (room) => `M${room.polygon.map((p) => `${p[0]} ${p[1]}`).join(" L")} Z`;
+  return s("g", { class: "ov-under" }, floor.rooms.map((room) => s("path", { d: outline(room) })));
+}
+
 export function ghost(at, size, rotation = 0) {
   const transform = `translate(${at[0]} ${at[1]}) rotate(${rotation})`;
   return s("rect", { class: "ov-draft", x: -size[0] / 2, y: -size[1] / 2, width: size[0], height: size[1], transform });

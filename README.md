@@ -34,6 +34,9 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - For an L or a U, select the room and drag a rectangle with **Cut part** or **Add part**. Hold Shift to swap the two.
    - A part added over the room next door takes that floor from it, so the two rooms never overlap.
    - Double-click a wall to add a corner to a room.
+   - Every floor shares one frame, so a wall at the same X and Y on two floors stands one above the other. With no room selected, the floor's **Place on the plan** section moves the floor, turns it a quarter, draws another floor's outline under it with **Trace over**, and lines its top left corner up with that floor's.
+   - For a staircase, place a **Stairs** item on the lower floor and set **Leads to**. Use **Cut part** on the room above to take the stairwell out of its floor.
+   - For a built-in closet, place a **Closet** item against the wall, where it stands to the ceiling. For one that pushes out past the wall, add that part to the room with **Add part** first.
 3. Select a room and type its exact width and depth in the inspector. Lengths show in metres, feet and inches, or inches. The unit button over the plan steps through them, and Settings has the same choice. It starts from your Home Assistant unit system.
 4. Add a door or a window with the Door and Window tools. Hold on a wall and drag along it, and the opening runs from where you pressed to where you let go.
    - A wall is a line with no width. A room's size is the size of its floor, and every gap is measured to that line. The 3D view gives each wall the same depth, standing outside the room.
@@ -42,6 +45,8 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - In Floor plan, click a room to select it and click it again to open it in Area plan.
    - An item placed or dragged near a wall sits flush on the wall. Hold Alt to place it freely.
    - Select an item to see its gap to each wall. Click a gap, type a length, and the item moves to match.
+   - Each size, gap and height has a lock. A locked one keeps its value, and a change to another on the same line is taken up by the one left unlocked. With two of the three locked, the third cannot change until one is unlocked.
+   - Two items can share one entity, such as two pendants on one switch. Place both and pick the same entity for each.
    - The rulers along the top and left edges count from the room's top left corner. They mark the pointer and shade the span of the item you place or select. The ruler button over the plan hides them.
 6. Add furniture and anything else that is not in Home Assistant with the **Furniture** tool. The editor opens the view that suits the item, and you can switch view before you place it.
 

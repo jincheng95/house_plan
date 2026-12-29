@@ -57,6 +57,7 @@ export default class PlanView {
     this.labels = true;
     this.dimensions = loadPref("plan.dimensions", false);
     this.rulersOn = loadPref("plan.rulers", true);
+    this.underlayId = loadPref("plan.underlay", null);
     this.sheetOpen = false;
     this.startedBlank = false;
     this.frame = 0;
@@ -428,7 +429,8 @@ export default class PlanView {
     const px = this.canvas.px;
     const units = this.units;
     const draft = this.draft;
-    const marks = [overlay.overlapMarks(this.overlaps()), this.measureOverlay(px, units)];
+    const under = this.floor && this.underlayId !== this.floor.id ? model.findFloor(this.plan, this.underlayId) : null;
+    const marks = [under ? overlay.underlay(under) : null, overlay.overlapMarks(this.overlaps()), this.measureOverlay(px, units)];
     const grips = { active: this.activeHandle, shape: this.task === "floorplan" };
     if (!this.placing && this.tool !== "strip") marks.push(overlay.selectionMarks(this.floor, this.selection, px, units, grips));
     if (this.keyboardFocus) marks.push(overlay.focusRing(this.floor, this.selection, px));
@@ -472,6 +474,7 @@ export default class PlanView {
     const measured = this.measured();
     if (!measured) return;
     if (measured.item.locked) return this.ctx.toast("This item is locked in place. Unlock it to move it.");
+    if (model.lockState(measured.item, side).fixed) return this.ctx.toast(model.lockMessage(measured.item, side));
     const value = side in measured.heights ? measured.heights[side] : measured.gaps[side]?.gap;
     if (value !== undefined) this.gapField.open(this.stage, { side, label: GAP_LABELS[side], value }, clientX, clientY);
   }
@@ -479,15 +482,35 @@ export default class PlanView {
   // Moves the selected item so that one gap or height equals `mm`.
 
   applyGap(side, mm) {
+    return this.applyMeasure(side, mm);
+  }
+
+  // Sets a gap, a height or a size of the selected item. The item's locks
+  // decide which other measurement gives way.
+
+  applyMeasure(key, mm) {
     const measured = this.measured();
     if (!measured) return;
     const { item, floor, gaps, heights } = measured;
-    const z = { floor: mm, ceiling: heights.base + heights.ceiling - mm }[side];
+    const state = model.lockState(item, key);
+    if (state.fixed) return this.ctx.toast(model.lockMessage(item, key));
+    const values = { floor: heights.floor, ceiling: heights.ceiling };
+    for (const side of Object.keys(geo.SIDES)) values[side] = gaps[side]?.gap;
+    const upright = [key, state.absorb].some((k) => k === "floor" || k === "ceiling");
     this.ctx.store.edit((plan) => {
       const target = model.findFloor(plan, floor.id);
-      if (z === undefined) model.keepHung(plan, target, (id) => this.catalogue.byId[id], () => model.setGap(target, item.id, gaps[side], mm));
-      else model.setItemPosition(target, item.id, [null, null, Math.min(model.LIMITS.itemZ[1], Math.max(model.LIMITS.itemZ[0], z))]);
+      const set = () => model.setMeasure(target, item.id, key, mm, values, state.absorb);
+      if (upright) set();
+      else model.keepHung(plan, target, (id) => this.catalogue.byId[id], set);
     });
+  }
+
+  // Draws another floor's outline under this one, to line the two up.
+
+  setUnderlay(floorId) {
+    this.underlayId = floorId || null;
+    savePref("plan.underlay", this.underlayId);
+    this.renderAll();
   }
 
   format(mm) {

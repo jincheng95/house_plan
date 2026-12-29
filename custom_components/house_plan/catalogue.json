@@ -84,6 +84,7 @@
     {"id": "furniture.wall_cabinet", "label": "Wall cabinet", "category": "furniture", "symbol": "wall_cabinet", "size": [900, 330, 760], "mount": "wall", "z": 1400, "place": "free"},
     {"id": "furniture.rug", "label": "Rug", "category": "furniture", "symbol": "rug", "size": [2400, 1700, 10], "mount": "floor", "z": 0, "place": "floor"},
     {"id": "furniture.plant", "label": "Plant", "category": "furniture", "symbol": "plant", "size": [450, 450, 1000], "mount": "floor", "z": 0, "place": "floor"},
+    {"id": "furniture.painting", "label": "Painting", "category": "furniture", "symbol": "painting", "size": [800, 30, 600], "mount": "wall", "z": 1200, "place": "free"},
     {"id": "furniture.generic", "label": "Furniture", "category": "furniture", "symbol": "box", "size": [800, 500, 800], "mount": "floor", "z": 0, "place": "floor"},
 
     {"id": "fixture.toilet", "label": "Toilet", "category": "fixture", "symbol": "toilet", "size": [400, 700, 780], "mount": "floor", "z": 0, "place": "floor"},

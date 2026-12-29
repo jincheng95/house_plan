@@ -118,6 +118,7 @@ function normaliseItem(item, catalogue) {
     model: item.model ?? "",
     notes: item.notes ?? "",
     locked: item.locked ?? false,
+    locks: [...(item.locks || [])],
   };
   for (const key of DERIVED_ITEM_KEYS) delete out[key];
   return out;

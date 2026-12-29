@@ -207,10 +207,16 @@ function wallSolids(scene, floor, base, walls) {
   return solids;
 }
 
-// A door leaf, standing in its opening or swung open.
-function doorSolid(scene, o, base) {
+// How far a door with no live state stands open, so that it reads as a swing door.
+const AJAR = 0.28;
+const LEAF = 40;
+const HANDLE_Z = 1000;
+
+// A door leaf at its full height, standing in its opening or swung open.
+// `ghost` draws it see-through, for a door in a wall that is cut low.
+function doorSolid(scene, o, base, ghost = false) {
   const { projection, ctx } = scene;
-  const open = ctx.live && o.entity_id ? normalise(ctx.states[o.entity_id]).open : 0;
+  const open = ctx.live && o.entity_id ? normalise(ctx.states[o.entity_id]).open : AJAR;
   const hinge = o.hinge === "b" ? o.b : o.a;
   const tip = o.hinge === "b" ? o.a : o.b;
   const along = unit(sub(tip, hinge));
@@ -218,17 +224,44 @@ function doorSolid(scene, o, base) {
   const side = mul([dir[1], -dir[0]], o.swing === -1 ? -1 : 1);
   const len = Math.hypot(...sub(tip, hinge));
   const angle = open * 90 * RAD;
-  const end = add(hinge, add(mul(along, Math.cos(angle) * len), mul(side, Math.sin(angle) * len)));
+  const run = add(mul(along, Math.cos(angle)), mul(side, Math.sin(angle)));
+  const n = [-run[1], run[0]];
+  const h = o.height;
   const P = (pt, z) => projection.point(pt[0], pt[1], base + z);
-  const h = scene.cutaway ? Math.min(o.height, 900) : o.height;
-  const leafDir = unit(sub(end, hinge));
-  const off = [-leafDir[1] * 20, leafDir[0] * 20];
-  const attrs = { class: "hp-wallpiece hp-door3", "data-type": "opening", "data-id": o.id, ...openingButton(ctx, o) };
-  return {
-    footprint: [add(hinge, off), add(end, off), sub(end, off), sub(hinge, off)],
-    z: 1,
-    node: g(attrs, quad([P(hinge, 0), P(end, 0), P(end, h), P(hinge, h)], "hp-leaf3")),
+
+  // A point on the leaf: `u` along it from the hinge, `v` across its thickness.
+
+  const at = (u, v) => add(add(hinge, mul(run, u)), mul(n, v * (LEAF / 2)));
+  const face = (points, nx, ny, cls) => (projection.facing(nx, ny) > 0 ? quad(points, projection.shaded(nx, ny) ? `${cls} hp-leaf3-dark` : cls) : null);
+  const wide = (v) => {
+    if (projection.facing(n[0] * v, n[1] * v) <= 0) return [];
+    const rect = (u0, u1, z0, z1, cls) => quad([P(at(u0, v), z0), P(at(u1, v), z0), P(at(u1, v), z1), P(at(u0, v), z1)], cls);
+    const shade = projection.shaded(n[0] * v, n[1] * v) ? " hp-leaf3-dark" : "";
+    return [
+      rect(0, len, 0, h, `hp-leaf3${shade}`),
+      rect(len * 0.14, len * 0.86, h * 0.08, h * 0.44, "hp-panel3"),
+      rect(len * 0.14, len * 0.86, h * 0.5, h * 0.93, "hp-panel3"),
+      rect(len - 150, len - 50, HANDLE_Z, HANDLE_Z + 26, "hp-handle3"),
+    ];
   };
+  const faces = [
+    ...wide(-1),
+    ...wide(1),
+    face([P(at(len, -1), 0), P(at(len, 1), 0), P(at(len, 1), h), P(at(len, -1), h)], run[0], run[1], "hp-leaf3"),
+    face([P(at(0, -1), 0), P(at(0, 1), 0), P(at(0, 1), h), P(at(0, -1), h)], -run[0], -run[1], "hp-leaf3"),
+    quad([P(at(0, -1), h), P(at(len, -1), h), P(at(len, 1), h), P(at(0, 1), h)], "hp-leaf3 hp-leaf3-top"),
+  ];
+  const cls = `hp-wallpiece hp-door3${ghost ? " hp-door3-ghost" : ""}`;
+  const attrs = { class: cls, "data-type": "opening", "data-id": o.id, ...openingButton(ctx, o) };
+  return { footprint: [at(0, -1), at(len, -1), at(len, 1), at(0, 1)], z: 1, node: g(attrs, faces) };
+}
+
+// True for a door in a wall that the cutaway view draws low.
+function doorCut(scene, floor, walls, o) {
+  if (!scene.cutaway) return false;
+  const mid = midpoint(o.a, o.b);
+  const wall = walls.find((w) => onEdge(o, mid, w.a, w.b));
+  return Boolean(wall) && facesViewer(wall, floor, scene.projection);
 }
 
 // --- Items ---
@@ -411,7 +444,7 @@ function floorGroup(scene, floor, base) {
   );
 
   const solids = wallSolids(scene, floor, base, walls);
-  for (const o of floor.openings || []) if (o.kind === "door") solids.push(doorSolid(scene, o, base));
+  for (const o of floor.openings || []) if (o.kind === "door") solids.push(doorSolid(scene, o, base, doorCut(scene, floor, walls, o)));
   for (const item of floor.items || []) solids.push(dressedSolid(scene, item, base));
   const painted = g("hp-solids");
   for (const index of paintOrder(solids, projection)) painted.append(solids[index].node);
@@ -524,7 +557,7 @@ export function updateItems(group, plan, ids, opts = {}) {
       const id = child.getAttribute("data-id");
       if (items.has(id)) child.replaceWith(dressedSolid(scene, items.get(id), base).node);
       else if (!openings.has(id)) continue;
-      else if (childWithClass(child, "hp-leaf3")) child.replaceWith(doorSolid(scene, openings.get(id), base).node);
+      else if (childWithClass(child, "hp-leaf3")) child.replaceWith(doorSolid(scene, openings.get(id), base, (child.getAttribute("class") || "").includes("hp-door3-ghost")).node);
       else for (const [name, value] of Object.entries(pieceAttrs(ctx, openings.get(id)))) child.setAttribute(name, value);
       found.add(id);
     }

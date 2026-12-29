@@ -204,6 +204,7 @@ export class Inspector {
       h("p", { class: "muted" }, note),
       this.actions(
         button("Add devices", () => view.setTool("device"), "primary", { icon: "mdi:plus" }),
+        button("Add furniture", () => view.setTool("item"), "", { icon: "mdi:sofa-outline", "data-key": "room.furniture" }),
         button("Room details", () => view.editRoom(), "", { icon: "mdi:pencil-outline" }),
       ),
       items.length
@@ -237,6 +238,7 @@ export class Inspector {
         }),
       ),
       h("p", { class: "help" }, "Elevation is how high this floor's surface is above the ground floor's. A basement is below zero."),
+      this.placeSection(floor),
       this.section(
         `Rooms (${floor.rooms.length})`,
         floor.rooms.length
@@ -247,6 +249,44 @@ export class Inspector {
         ? this.section(`Items (${floor.items.length})`, this.list(floor.items.map((i) => ["item", i.id, i.name, i.entity_id ? "" : "No entity"])))
         : null,
     ];
+  }
+
+  // Where the floor sits in the frame that every floor shares.
+
+  placeSection(floor) {
+    const box = model.floorBox(floor);
+    if (!box) return null;
+    const view = this.view;
+    const others = view.plan.floors.filter((f) => f.id !== floor.id && model.floorBox(f));
+    const under = others.find((f) => f.id === view.underlayId);
+    const coord = { min: LIMITS.coord[0], max: LIMITS.coord[1] };
+    const traced = [{ value: "", text: "No other floor" }, ...others.map((f) => ({ value: f.id, text: f.name }))];
+    return this.section(
+      "Place on the plan",
+      h(
+        "div",
+        { class: "pair" },
+        this.length("floor.x", "Left edge (X)", box.x, (v) => this.edit((f) => model.moveFloor(f, v - box.x, 0)), coord),
+        this.length("floor.y", "Top edge (Y)", box.y, (v) => this.edit((f) => model.moveFloor(f, 0, v - box.y)), coord),
+      ),
+      this.actions(button("Turn a quarter", () => this.edit((f) => model.turnFloor(f)), "small", { icon: "mdi:rotate-right", "data-key": "floor.turn" })),
+      others.length
+        ? field(
+            "Trace over",
+            select(traced, under?.id || "", (v) => view.setUnderlay(v), { "data-key": "floor.under" }),
+            "Draws that floor's outline under this one, so walls and corners can be lined up.",
+          )
+        : null,
+      under
+        ? this.actions(
+            button(`Line up with ${under.name}`, () => this.edit((f, plan) => model.alignFloor(f, model.findFloor(plan, under.id))), "small", {
+              icon: "mdi:arrow-top-left",
+              "data-key": "floor.align",
+            }),
+          )
+        : null,
+      h("p", { class: "help" }, "Every floor shares one frame. A wall at the same X and Y on two floors stands one above the other."),
+    );
   }
 
   roomForm({ object: room }) {
@@ -447,9 +487,10 @@ export class Inspector {
       kind?.shapes ? this.shapeField(item, kind, patch) : null,
       passive && !item.entity_id ? null : entity,
       this.readout("Location", room ? `${room.name}${zone ? `, ${zone.name}` : ""}` : "Outside every room"),
-      this.distanceSection(item),
-      this.positionSection(item, room),
       this.sizeSection(item),
+      this.distanceSection(item),
+      this.lockNotes(item),
+      item.path ? this.positionSection(item, room) : null,
       item.strip ? this.stripSection(item, change) : null,
       item.strip ? this.segmentsSection(item, change, hass) : null,
       item.kind === STAIRS
@@ -465,6 +506,7 @@ export class Inspector {
         passive && !item.entity_id ? entity : null,
         item.light ? this.lightSection(item, change) : null,
         this.rolesSection(item, change, hass),
+        item.path ? null : this.positionSection(item, room),
         this.absoluteSection(item),
         this.notesField(item, patch),
       ),
@@ -498,9 +540,10 @@ export class Inspector {
     const gap = (side, label) => {
       const value = gaps[side]?.gap;
       if (value === undefined) return this.readout(label, "No wall");
-      return this.length(`gap.${side}`, label, value, (v) => this.view.applyGap(side, v), { min: 0, max: LIMITS.coord[1] });
+      return this.lockable(item, side, this.length(`gap.${side}`, label, value, (v) => this.view.applyMeasure(side, v), { min: 0, max: LIMITS.coord[1] }));
     };
-    const height = (side, label, limits) => this.length(side === "floor" ? "item.z" : "gap.ceiling", label, heights[side], (v) => this.view.applyGap(side, v), limits);
+    const height = (side, label, limits) =>
+      this.lockable(item, side, this.length(side === "floor" ? "item.z" : "gap.ceiling", label, heights[side], (v) => this.view.applyMeasure(side, v), limits));
     return this.section(
       "Distances",
       h("div", { class: "pair measure gap" }, gap("left", "Left to wall"), gap("right", "Right to wall")),
@@ -512,7 +555,32 @@ export class Inspector {
         height("ceiling", "Below ceiling", { min: 0, max: LIMITS.itemZ[1] }),
       ),
       h("p", { class: "help" }, "Left, right, back and front are the item's own sides, so they turn with it. Gaps run to the wall."),
+      h("p", { class: "help" }, "A locked measurement keeps its value. A change to another one on the same line is taken up by the one left unlocked."),
     );
+  }
+
+  // A measurement with its lock button. A fixed one cannot be typed into.
+
+  lockable(item, key, control) {
+    const state = model.lockState(item, key);
+    const name = model.LOCK_NAMES[key];
+    if (state.fixed) {
+      for (const input of control.querySelectorAll("input")) {
+        input.disabled = true;
+        input.title = model.lockMessage(item, key);
+      }
+    }
+    const toggle = () => this.edit((f) => model.toggleLock(f, item.id, key));
+    const props = { class: state.locked ? "lock-toggle on" : "lock-toggle", "aria-pressed": String(state.locked), "data-key": `lock.${key}` };
+    return h("div", { class: "lockable" }, control, iconButton(state.locked ? "mdi:lock" : "mdi:lock-open-variant-outline", `${state.locked ? "Unlock" : "Lock"} ${name}`, toggle, props));
+  }
+
+  // One line for each measurement that two locks hold fixed.
+
+  lockNotes(item) {
+    if (item.path) return null;
+    const held = model.LOCK_KEYS.filter((key) => !model.lockState(item, key).locked && model.lockState(item, key).fixed);
+    return held.length ? h("div", { class: "lock-notes", role: "note" }, held.map((key) => h("p", { class: "help" }, model.lockMessage(item, key)))) : null;
   }
 
   // X and Y count from the top-left corner of the item's room, so they read as distances along its walls.
@@ -534,14 +602,6 @@ export class Inspector {
           ? this.length("item.z", "Above floor", z, (v) => this.edit((f) => model.setItemPosition(f, id, [null, null, v])), { min: LIMITS.itemZ[0], max: LIMITS.itemZ[1] })
           : null,
       ),
-      item.path
-        ? null
-        : h(
-            "div",
-            { class: "row tight bottom" },
-            this.number("item.rotation", "Rotation", item.rotation, (v) => this.edit((f) => model.rotateItem(f, id, v)), { max: 359, unit: "°" }),
-            iconButton("mdi:rotate-right", "Turn a quarter clockwise", () => this.edit((f) => model.rotateItem(f, id, item.rotation + 90))),
-          ),
     );
   }
 
@@ -550,14 +610,37 @@ export class Inspector {
     const [w, d, height] = item.size;
     const size = { min: LIMITS.itemSize[0], max: LIMITS.itemSize[1] };
     const resize = (axis) => (v) => this.hang((f) => model.resizeItem(f, id, [0, 1, 2].map((n) => (n === axis ? v : null))));
+    if (item.path) {
+      return this.section(
+        "Size",
+        h(
+          "div",
+          { class: "triple" },
+          this.readout("Length", Object.values(this.ctx.field(w, "mm")).join(" ")),
+          this.length("item.d", "Depth", d, resize(1), size),
+          this.length("item.h", "Height", height, resize(2), size),
+        ),
+      );
+    }
+    const set = (key) => (v) => this.view.applyMeasure(key, v);
     return this.section(
       "Size",
       h(
         "div",
-        { class: "triple" },
-        item.path ? this.readout("Length", Object.values(this.ctx.field(w, "mm")).join(" ")) : this.length("item.w", "Width", w, resize(0), size),
-        this.length("item.d", "Depth", d, resize(1), size),
-        this.length("item.h", "Height", height, resize(2), size),
+        { class: "pair" },
+        this.lockable(item, "w", this.length("item.w", "Width", w, set("w"), size)),
+        this.lockable(item, "d", this.length("item.d", "Depth", d, set("d"), size)),
+      ),
+      h(
+        "div",
+        { class: "pair" },
+        this.lockable(item, "h", this.length("item.h", "Height", height, set("h"), size)),
+        h(
+          "div",
+          { class: "lockable" },
+          this.number("item.rotation", "Rotation", item.rotation, (v) => this.edit((f) => model.rotateItem(f, id, v)), { max: 359, unit: "°" }),
+          iconButton("mdi:rotate-right", "Turn a quarter clockwise", () => this.edit((f) => model.rotateItem(f, id, item.rotation + 90))),
+        ),
       ),
     );
   }

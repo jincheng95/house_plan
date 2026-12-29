@@ -268,3 +268,40 @@ export const mirror = {
     return g({ transform: `scale(${(Math.max(w, d) / Math.max(w, h)).toFixed(3)})` }, mirrorFace(item));
   },
 };
+
+// --- Painting ---
+
+// A framed picture from the front, around 0,0: a mat, a line of hills and a sun.
+function paintingFace(item) {
+  const [w, , h] = item.size;
+  const m = Math.min(FRAME * 2, w * 0.1, h * 0.1);
+  const [iw, ih] = [w - m * 2, h - m * 2];
+  const hills = moveTo(-iw / 2, ih * 0.22) + lineTo(-iw * 0.18, -ih * 0.08) + lineTo(iw * 0.05, ih * 0.14) + lineTo(iw * 0.28, -ih * 0.16) + lineTo(iw / 2, ih * 0.2);
+  return g(
+    null,
+    centredRect(w, h, 4, "hp-b3"),
+    centredRect(iw, ih, 0, "hp-b1"),
+    path(hills, "hp-l"),
+    circle(-iw * 0.26, -ih * 0.24, Math.min(iw, ih) * 0.08, "hp-l"),
+  );
+}
+
+export const painting = {
+  top(item) {
+    const [w, d] = item.size;
+    return centredRect(w, d, 0, "hp-b3");
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const b = build(env);
+    b.panel(rounded(w, h, 4, 0, h / 2), -d / 2, d / 2, "hp-b3", onFront(env, d / 2, 0, h / 2, paintingFace(item)));
+    return b.done();
+  },
+
+  // The picture from the front, since its plan view is a sliver.
+  thumb(item) {
+    const [w, d, h] = item.size;
+    return g({ transform: `scale(${(Math.max(w, d) / Math.max(w, h)).toFixed(3)})` }, paintingFace(item));
+  },
+};

@@ -160,7 +160,12 @@ ${CATEGORY_STYLES}
 .hp-wall3-dark { fill: color-mix(in srgb, var(--primary-text-color) 38%, var(--card-background-color)); }
 .hp-wall3-top { fill: color-mix(in srgb, var(--primary-text-color) 62%, var(--card-background-color)); fill-opacity: 1; }
 .hp-glass3 { fill: color-mix(in srgb, var(--hp-cool) 40%, transparent); stroke: var(--hp-cool); stroke-width: 0.8px; vector-effect: non-scaling-stroke; }
-.hp-leaf3 { fill: var(--hp-t1); fill-opacity: 0.9; stroke: var(--hp-line); stroke-width: 0.8px; vector-effect: non-scaling-stroke; }
+.hp-leaf3 { fill: var(--hp-t1); stroke: var(--hp-line); stroke-width: 0.8px; vector-effect: non-scaling-stroke; }
+.hp-leaf3-dark { fill: color-mix(in srgb, var(--hp-t1) 82%, var(--hp-ink)); }
+.hp-leaf3-top { fill: color-mix(in srgb, var(--hp-t1) 90%, var(--hp-ink)); }
+.hp-panel3 { fill: none; stroke: var(--hp-line); stroke-width: 0.7px; vector-effect: non-scaling-stroke; }
+.hp-handle3 { fill: var(--hp-ink); stroke: none; }
+.hp-door3-ghost { opacity: 0.35; }
 
 /* Motion */
 .hp-spin { animation: hp-spin 2.4s linear infinite; }

@@ -45,6 +45,7 @@ REACH = (0, 20_000)
 BEAM_DEGREES = (1, 360)
 TILT_DEGREES = (0, 180)
 ROTATION_DEGREES = (-360, 360)
+LOCKS = ("left", "right", "back", "front", "floor", "ceiling", "w", "d", "h")
 LED_COUNT = (1, 10_000)
 TEXT_LENGTH = 200
 NOTES_LENGTH = 2000
@@ -184,6 +185,7 @@ class Item:
     model: str
     notes: str
     locked: bool
+    locks: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -496,7 +498,7 @@ class _Check:
         )
 
     def item(self, raw: Any, path: str) -> Item | None:
-        keys = ("id", "kind", "name", "position", "rotation", "size", "entity_id", "device_id", "entities", "light", "path", "strip", "links_floor", "shape", "model", "notes", "locked")
+        keys = ("id", "kind", "name", "position", "rotation", "size", "entity_id", "device_id", "entities", "light", "path", "strip", "links_floor", "shape", "model", "notes", "locked", "locks")
         data = self.table(raw, path, keys, DERIVED_ITEM_KEYS)
         if data is None:
             return None
@@ -531,7 +533,16 @@ class _Check:
             model=self.text(data, "model", path),
             notes=self.text(data, "notes", path, NOTES_LENGTH),
             locked=self.flag(data, "locked", path),
+            locks=self.locks(data, path),
         )
+
+    def locks(self, raw: dict[str, Any], path: str) -> list[str]:
+        """The measurements of the item that are locked, in a fixed order."""
+        value = raw.get("locks", [])
+        if not isinstance(value, list) or any(key not in LOCKS for key in value):
+            self.fail(f"{path}.locks", "must list measurements from " + ", ".join(LOCKS))
+            return []
+        return [key for key in LOCKS if key in value]
 
     def shape(self, raw: dict[str, Any], kind: str | None, path: str) -> str:
         """The item's shape. Empty stands for the kind's default."""

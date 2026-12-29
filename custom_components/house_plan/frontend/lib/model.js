@@ -119,6 +119,51 @@ export function removeFloor(plan, floorId) {
   }
 }
 
+// The box around a floor's rooms, or null for a floor without rooms.
+
+export function floorBox(floor) {
+  const points = floor.rooms.flatMap((room) => room.polygon);
+  return points.length ? geo.bbox(points) : null;
+}
+
+// Moves everything on the floor.
+
+export function moveFloor(floor, dx, dy) {
+  [dx, dy] = [Math.round(dx), Math.round(dy)];
+  if (!dx && !dy) return;
+  mapFloor(floor, (p) => [p[0] + dx, p[1] + dy], 0);
+}
+
+// Turns everything on the floor a quarter clockwise about the middle of its rooms.
+
+export function turnFloor(floor) {
+  const box = floorBox(floor);
+  if (!box) return;
+  const [cx, cy] = [Math.round(box.x + box.w / 2), Math.round(box.y + box.h / 2)];
+  mapFloor(floor, (p) => [cx - (p[1] - cy), cy + (p[0] - cx)], 90);
+}
+
+// Moves the floor so that the top left corner of its box sits on the other floor's.
+
+export function alignFloor(floor, other) {
+  const [box, target] = [floorBox(floor), other ? floorBox(other) : null];
+  if (box && target) moveFloor(floor, target.x - box.x, target.y - box.y);
+}
+
+function mapFloor(floor, to, turn) {
+  const spot = (p) => [...to(p), ...p.slice(2)];
+  for (const room of floor.rooms) {
+    room.polygon = room.polygon.map(spot);
+    for (const zone of room.zones || []) zone.polygon = zone.polygon.map(spot);
+  }
+  for (const opening of floor.openings) [opening.a, opening.b] = [spot(opening.a), spot(opening.b)];
+  for (const item of floor.items) {
+    item.position = spot(item.position);
+    if (item.path) item.path = item.path.map(spot);
+    else item.rotation = (((item.rotation || 0) + turn) % 360 + 360) % 360;
+  }
+}
+
 // Swaps level and elevation with the floor above (`step` 1) or below (-1).
 
 export function reorderFloor(plan, floorId, step) {
@@ -809,6 +854,103 @@ export function setGap(floor, itemId, gap, value) {
   const away = geo.rotate(geo.SIDES[gap.side], item.rotation || 0);
   const by = geo.scale(away, gap.gap - value);
   setItemPosition(floor, itemId, [item.position[0] + by[0], item.position[1] + by[1], null]);
+  return true;
+}
+
+// The three measurements along each of an item's axes. They add up to the
+// room's span, so two of them fix the third.
+
+const AXES = [
+  { index: 0, low: "left", size: "w", high: "right" },
+  { index: 1, low: "back", size: "d", high: "front" },
+  { index: 2, low: "floor", size: "h", high: "ceiling" },
+];
+
+export const LOCK_KEYS = AXES.flatMap((axis) => [axis.low, axis.high]).concat(AXES.map((axis) => axis.size));
+
+export const LOCK_NAMES = {
+  left: "Left to wall",
+  right: "Right to wall",
+  back: "Back to wall",
+  front: "Front to wall",
+  floor: "Above floor",
+  ceiling: "Below ceiling",
+  w: "Width",
+  d: "Depth",
+  h: "Height",
+};
+
+const axisOf = (key) => AXES.find((axis) => [axis.low, axis.size, axis.high].includes(key));
+
+// What the item's locks mean for one measurement. `fixed` says it cannot
+// change and `by` names the locks that hold it. `absorb` names the one
+// measurement left free to take up a change, or null when two are free.
+
+export function lockState(item, key) {
+  const axis = axisOf(key);
+  const locks = new Set(item.locks || []);
+  const others = [axis.low, axis.size, axis.high].filter((k) => k !== key);
+  const free = others.filter((k) => !locks.has(k));
+  const locked = locks.has(key);
+  return { locked, fixed: locked || !free.length, by: locked ? [key] : others, absorb: free.length === 1 ? free[0] : null };
+}
+
+// Why a fixed measurement cannot change, and what to unlock.
+
+export function lockMessage(item, key) {
+  const state = lockState(item, key);
+  if (!state.fixed) return "";
+  if (state.locked) return `${LOCK_NAMES[key]} is locked. Unlock it to change it.`;
+  const [a, b] = state.by.map((k) => LOCK_NAMES[k]);
+  return `${LOCK_NAMES[key]} is fixed while ${a} and ${b} are locked. Unlock either one to change it.`;
+}
+
+export function toggleLock(floor, itemId, key) {
+  const item = findItem(floor, itemId);
+  if (!item || !LOCK_KEYS.includes(key)) return;
+  const locks = new Set(item.locks || []);
+  if (!locks.delete(key)) locks.add(key);
+  item.locks = LOCK_KEYS.filter((k) => locks.has(k));
+}
+
+// Sets one gap, height or size of an item. `values` holds the gap on each
+// side as measured now. `absorb` names the measurement that takes up the
+// change. Without it a gap moves the item and a size grows in place.
+
+export function setMeasure(floor, itemId, key, value, values, absorb = null) {
+  const item = findItem(floor, itemId);
+  const axis = axisOf(key);
+  if (!item || !axis) return false;
+  const i = axis.index;
+
+  // Moves the item towards one side. Height counts from the item's underside.
+
+  const slide = (side, by) => {
+    if (i === 2) item.position[2] = clamp(Math.round(item.position[2] + (side === "ceiling" ? by : -by)), LIMITS.itemZ);
+    else {
+      const way = geo.rotate(geo.SIDES[side], item.rotation || 0);
+      setItemPosition(floor, itemId, [item.position[0] + way[0] * by, item.position[1] + way[1] * by, null]);
+    }
+  };
+  const grow = (to) => {
+    const before = item.size[i];
+    item.size[i] = clamp(Math.round(to), LIMITS.itemSize);
+    return item.size[i] - before;
+  };
+
+  if (key === axis.size) {
+    const more = grow(value);
+    if (i === 2 && absorb === axis.low) slide(axis.low, more);
+    else if (i !== 2 && absorb) slide(absorb, more / 2);
+    return true;
+  }
+  if (values[key] === undefined) return false;
+  if (absorb !== axis.size) slide(key, values[key] - value);
+  else {
+    const more = grow(item.size[i] + values[key] - value);
+    if (i !== 2) slide(key, more / 2);
+    else if (key === axis.low) slide(key, more);
+  }
   return true;
 }
 

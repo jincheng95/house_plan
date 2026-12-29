@@ -445,6 +445,11 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .side-body { flex: 1; min-height: 0; overflow: auto; padding: var(--ha-space-4); }
 .side-section { border-top: 1px solid var(--divider-color); margin-top: var(--ha-space-3); }
 .side-actions { margin-top: var(--ha-space-4); }
+.lockable { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--ha-space-1); align-items: end; }
+.lock-toggle { color: var(--secondary-text-color); }
+.lock-toggle.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+.lockable input:disabled { color: var(--secondary-text-color); -webkit-text-fill-color: var(--secondary-text-color); opacity: 1; cursor: not-allowed; }
+.ov-under path { fill: none; stroke: var(--accent-color); stroke-width: 1.5px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ha-space-2); }
 .triple { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ha-space-2); align-items: end; }
 .readout { font-variant-numeric: tabular-nums; }

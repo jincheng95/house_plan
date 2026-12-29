@@ -472,7 +472,9 @@ function drawOpening(ctx, opening, walls) {
     const side = mul(left, opening.swing === -1 ? -1 : 1);
     const len = Math.hypot(...sub(tip, hinge));
     const full = add(hinge, mul(side, len));
-    const angle = open * 90 * RAD;
+    // A door with no live state is drawn swung open, as on a drawn plan.
+
+    const angle = (ctx.live && opening.entity_id ? open : 1) * 90 * RAD;
     const end = add(hinge, add(mul(along, Math.cos(angle) * len), mul(side, Math.sin(angle) * len)));
     const sweep = cross(along, side) > 0 ? 1 : 0;
     parts.push(
