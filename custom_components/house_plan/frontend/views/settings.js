@@ -141,7 +141,6 @@ export default class SettingsView {
         { class: "grid" },
         field("Units", select(choices, this.ctx.unitChoice(), (v) => this.ctx.setUnits(v), { "data-key": "units" }), "Every length is shown and typed in these units, in this browser."),
         this.length("grid", "Grid step", settings.grid, set("grid"), "mm", LIMITS.grid, "Dragging snaps to this step."),
-        this.length("wall", "Wall thickness", settings.wall_thickness, set("wall_thickness"), "mm", LIMITS.wall),
         this.length("ceiling", "Default ceiling height", settings.ceiling_height, set("ceiling_height"), "m", LIMITS.ceiling),
         field(
           "North (°)",

@@ -219,8 +219,7 @@ export default class PlanView {
     const inside = room && itemInRoom(floor, room.id, item);
     const ceiling = model.ceilingAt(this.plan, floor, item.position);
     const [base, top] = [item.position[2], item.position[2] + item.size[2]];
-    const face = { face: this.plan.settings.wall_thickness / 2 };
-    const gaps = inside ? geo.clearances(item, room, [], face) : geo.clearances(item, null, geo.roomEdges(floor), face);
+    const gaps = inside ? geo.clearances(item, room) : geo.clearances(item, null, geo.roomEdges(floor));
     return { gaps, heights: { floor: base, ceiling: ceiling - top, base, top } };
   }
 
@@ -1008,7 +1007,7 @@ export default class PlanView {
     this.setTool("strip");
     this.armedKind = kind;
     this.armedLink = link;
-    if (link) this.ctx.toast(`Click along the route of ${link.name}, starting at LED 0. Double-click to finish.`);
+    if (link) this.ctx.toast(`Hold and drag each straight run of ${link.name}, starting at LED 0. Press Enter to finish.`);
   }
 
   // Opens the view and the layer a kind is placed in. The user may switch

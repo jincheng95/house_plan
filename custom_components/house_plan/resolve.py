@@ -306,18 +306,22 @@ def strip_view(item: dict[str, Any], room: dict[str, Any], ceiling: int) -> dict
 
     LED 0 sits at the first path point, or at the last when the strip is
     reversed. A strip with no drawn path runs straight along the item's width.
-    Each segment has its ends in house millimetres and as room fractions.
+    Each segment has its ends in house millimetres and as room fractions, and
+    `path` with every corner it turns between them. `closed` is true for a
+    strip that ends where it starts.
     """
     path = item["path"] or geometry.default_path(item)
     length = geometry.path_length(path)
     strip = item["strip"]
-    view: dict[str, Any] = {"path": [geometry.whole(p) for p in path], "length": round(length), "led_count": None, "pitch": None, "reversed": False, "segments": []}
+    view: dict[str, Any] = {"path": [geometry.whole(p) for p in path], "length": round(length), "led_count": None, "pitch": None, "reversed": False, "closed": len(path) > 3 and path[0] == path[-1], "segments": []}
     if strip is None:
         return view
     view |= {"led_count": strip["led_count"], "pitch": round(length / strip["led_count"], 2), "reversed": strip["reversed"]}
     for segment in strip["segments"]:
         start, stop = (geometry.whole(geometry.point_along(path, _along(strip, length, segment[key]))) for key in ("start", "stop"))
-        view["segments"].append({**segment, "from": start, "to": stop, "from_relative": relative(start, room, ceiling), "to_relative": relative(stop, room, ceiling)})
+        ends = sorted(_along(strip, length, segment[key]) for key in ("start", "stop"))
+        run = [geometry.whole(p) for p in geometry.sub_path(path, *ends)]
+        view["segments"].append({**segment, "path": run[::-1] if strip["reversed"] else run, "from": start, "to": stop, "from_relative": relative(start, room, ceiling), "to_relative": relative(stop, room, ceiling)})
     return view
 
 

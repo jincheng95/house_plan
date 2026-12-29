@@ -449,9 +449,11 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .triple { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ha-space-2); align-items: end; }
 .readout { font-variant-numeric: tabular-nums; }
 .segment-head, .segment-row {
-  display: grid; grid-template-columns: 3.5em 4.5em 4.5em minmax(0, 1fr) var(--hp-target);
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--ha-space-1); align-items: center; margin-bottom: var(--ha-space-1);
 }
+.strip-segment { border-top: 1px solid var(--divider-color); padding-top: var(--ha-space-2); margin-top: var(--ha-space-2); }
+.segment-name { display: grid; grid-template-columns: minmax(0, 1fr) var(--hp-target); gap: var(--ha-space-1); align-items: center; margin-bottom: var(--ha-space-1); }
 .segment-row input.count { padding-inline: var(--ha-space-1); text-align: center; }
 .role-row {
   display: grid; grid-template-columns: 6em minmax(0, 1fr) var(--hp-target); gap: var(--ha-space-1);
@@ -586,6 +588,8 @@ textarea.notes { min-height: calc(var(--hp-target) * 1.5); }
 .ov-measure-end { fill: var(--hp-card); stroke: var(--hp-tape-line); stroke-width: 2.5px; pointer-events: none; }
 .ov-pill { pointer-events: none; }
 .ov-pill.cue rect { fill: var(--primary-color); stroke: none; }
+.ov-pill.segment rect { stroke: var(--primary-color); }
+.ov-tick { fill: var(--primary-color); stroke: var(--hp-card); stroke-width: 1.5px; pointer-events: none; }
 .ov-pill.cue text { fill: var(--text-primary-color); }
 .ov-pill rect { fill: var(--hp-card); stroke: var(--divider-color); stroke-width: 1.5px; }
 .ov-pill text { fill: var(--primary-text-color); font-weight: var(--ha-font-weight-medium); font-variant-numeric: tabular-nums; }

@@ -10,7 +10,7 @@ export { PlanStore } from "./history.js";
 export { arrange, freeSpot, starter, starterCount } from "./layout.js";
 export { LIMITS, OPENING_DEFAULTS, SETTINGS, normalisePlan, polygonProblem, validatePlan } from "./validate.js";
 
-const MIN_OPENING = 200;
+export const MIN_OPENING = 200;
 const MIN_WINDOW = 100;
 const MIN_ROOM_SIDE = 10;
 const FLOOR_GAP = 300;
@@ -159,6 +159,17 @@ export function cleanPolygon(polygon) {
     if (!out.length || !geo.samePoint(out[out.length - 1], p, 0)) out.push(p);
   }
   if (out.length > 1 && geo.samePoint(out[0], out[out.length - 1], 0)) out.pop();
+  return out;
+}
+
+// Rounds a strip's points and drops a point that repeats its neighbour. A
+// path that ends where it began stays closed.
+
+export function cleanPath(points) {
+  const out = [];
+  for (const p of points.map(geo.roundPoint)) {
+    if (!out.length || !geo.samePoint(out[out.length - 1], p, 0)) out.push(p);
+  }
   return out;
 }
 
@@ -524,6 +535,22 @@ export function seatOpening(wall, at, width) {
   };
 }
 
+// The span on the wall between the points nearest `from` and `to`, with its
+// ends `grid` apart from the wall's start. Null for a span too short for an
+// opening.
+
+export function spanOnWall(wall, from, to, grid = 0) {
+  const len = geo.distance(wall.a, wall.b);
+  const unit = geo.scale(geo.sub(wall.b, wall.a), 1 / len);
+  const along = (pt) => {
+    const d = Math.min(1, Math.max(0, geo.projectParam(pt, wall.a, wall.b))) * len;
+    return grid ? Math.min(len, Math.round(d / grid) * grid) : d;
+  };
+  const [low, high] = [along(from), along(to)].sort((p, q) => p - q);
+  if (high - low < MIN_OPENING) return null;
+  return { a: geo.roundPoint(geo.add(wall.a, geo.scale(unit, low))), b: geo.roundPoint(geo.add(wall.a, geo.scale(unit, high))) };
+}
+
 // The room edge under a point, as `{ a, b, d }` with its distance. Derived
 // walls are cut at shared parts, so this reads whole room edges: an opening
 // may slide along all of the edge it sits on.
@@ -577,14 +604,15 @@ export function itemNear(items, pt, reach) {
 export function addOpening(plan, floorId, kind, at, props = {}) {
   const floor = findFloor(plan, floorId);
   const defaults = OPENING_DEFAULTS[kind] || OPENING_DEFAULTS.door;
-  const wall = props.wall || wallUnder(floor, at);
-  const span = wall && seatOpening(wall, at, props.width ?? defaults.width);
+  const wall = props.span ? null : props.wall || wallUnder(floor, at);
+  const span = props.span || (wall && seatOpening(wall, at, props.width ?? defaults.width));
   if (!span) return null;
   const opening = {
     id: newId("o", plan),
     kind,
     name: props.name || "",
-    ...span,
+    a: span.a,
+    b: span.b,
     height: props.height ?? defaults.height,
     sill: props.sill ?? defaults.sill,
     hinge: props.hinge || "a",
@@ -707,6 +735,9 @@ const DEFAULT_STRIP = { led_count: 60, reversed: false, segments: [] };
 export function addItem(plan, floorId, kind, at, props = {}) {
   const floor = findFloor(plan, floorId);
   const size = [...(props.size || kind.size || [300, 300, 300])];
+
+  // A kind that fills the room's height stands from the floor to the ceiling.
+  if (kind.full_height && !props.size) size[2] = ceilingAt(plan, floor, at);
   const z = props.z ?? mountZ(kind, size[2], ceilingAt(plan, floor, at));
   const [x, y] = geo.roundPoint(at);
   const item = {
@@ -820,6 +851,42 @@ export function setStripPath(item, path) {
   item.position = [Math.round(box.x + box.w / 2), Math.round(box.y + box.h / 2), Math.min(...item.path.map((p) => p[2]))];
   item.size = [clamp(Math.round(geo.pathLength(item.path)), LIMITS.linearLength), item.size[1], item.size[2]];
   item.rotation = 0;
+}
+
+// True for a strip whose path ends where it began.
+
+export function stripClosed(item) {
+  const path = item.path || [];
+  return path.length > 3 && geo.samePoint(path[0], path[path.length - 1], 0);
+}
+
+// Turns the strip round, so LED 0 sits at the other end. A closed strip keeps
+// its start and runs the other way.
+
+export function reverseStrip(item) {
+  setStripPath(item, [...item.path].reverse());
+}
+
+// Lays the strip around the room as a closed loop, `inset` in from the
+// walls. It starts at the corner nearest the strip's first point and leaves
+// along the wall its first run follows most closely.
+
+export function loopStrip(item, room, inset = 50) {
+  const ring = geo.insetPolygon(room.polygon, inset);
+  if (ring.length < 3) return false;
+  const z = item.path[0][2] ?? item.position[2] ?? 0;
+  const start = item.path[0];
+  let first = 0;
+  ring.forEach((p, i) => {
+    if (geo.distance(p, start) < geo.distance(ring[first], start)) first = i;
+  });
+  const turned = [...ring.slice(first), ...ring.slice(0, first)];
+  const heading = geo.sub(item.path[1], start);
+  const ahead = geo.dot(geo.sub(turned[1], turned[0]), heading) / (geo.distance(turned[1], turned[0]) || 1);
+  const back = geo.dot(geo.sub(turned[turned.length - 1], turned[0]), heading) / (geo.distance(turned[turned.length - 1], turned[0]) || 1);
+  const order = back > ahead ? [turned[0], ...turned.slice(1).reverse()] : turned;
+  setStripPath(item, [...order, order[0]].map((p) => [p[0], p[1], z]));
+  return true;
 }
 
 // --- Duplicate ---

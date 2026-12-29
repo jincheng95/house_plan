@@ -90,13 +90,14 @@
     {"id": "fixture.sink", "label": "Sink", "category": "fixture", "symbol": "sink", "size": [500, 400, 180], "mount": "surface", "z": 670, "place": "free"},
     {"id": "fixture.vanity", "label": "Vanity", "category": "fixture", "symbol": "vanity", "size": [1200, 550, 850], "mount": "floor", "z": 0, "place": "floor"},
     {"id": "fixture.bathtub", "label": "Bathtub", "category": "fixture", "symbol": "bathtub", "size": [1520, 760, 520], "mount": "floor", "z": 0, "place": "floor"},
-    {"id": "fixture.shower", "label": "Shower", "category": "fixture", "symbol": "shower", "size": [900, 900, 2000], "mount": "floor", "z": 0, "place": "floor"},
+    {"id": "fixture.shower", "label": "Shower", "category": "fixture", "symbol": "shower", "size": [900, 900, 2440], "mount": "floor", "z": 0, "place": "floor", "full_height": true, "shapes": ["back", "left", "right"]},
+    {"id": "fixture.glass_screen", "label": "Glass screen", "category": "fixture", "symbol": "glass_screen", "size": [1200, 10, 2000], "mount": "floor", "z": 0, "place": "floor"},
     {"id": "fixture.kitchen_sink", "label": "Kitchen sink", "category": "fixture", "symbol": "kitchen_sink", "size": [800, 500, 220], "mount": "surface", "z": 700, "place": "free"},
     {"id": "fixture.mirror", "label": "Mirror", "category": "fixture", "symbol": "mirror", "size": [600, 25, 900], "mount": "wall", "z": 1050, "place": "free", "shapes": ["rect", "round", "oval", "arch"]},
 
     {"id": "structure.stairs", "label": "Stairs", "category": "structure", "symbol": "stairs", "size": [950, 3000, 2700], "mount": "floor", "z": 0, "place": "floor"},
     {"id": "structure.fireplace", "label": "Fireplace", "category": "structure", "symbol": "fireplace", "size": [1300, 450, 1200], "mount": "floor", "z": 0, "place": "floor", "match": {"domains": ["switch", "climate", "light"], "keywords": ["fireplace"]}},
-    {"id": "structure.column", "label": "Column", "category": "structure", "symbol": "column", "size": [300, 300, 2440], "mount": "floor", "z": 0, "place": "floor"},
-    {"id": "structure.closet", "label": "Closet", "category": "structure", "symbol": "closet", "size": [1500, 650, 2440], "mount": "floor", "z": 0, "place": "floor"}
+    {"id": "structure.column", "label": "Column", "category": "structure", "symbol": "column", "size": [300, 300, 2440], "mount": "floor", "z": 0, "place": "floor", "full_height": true},
+    {"id": "structure.closet", "label": "Closet", "category": "structure", "symbol": "closet", "size": [1500, 650, 2440], "mount": "floor", "z": 0, "place": "floor", "full_height": true}
   ]
 }

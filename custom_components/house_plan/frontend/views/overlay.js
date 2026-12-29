@@ -166,12 +166,34 @@ function openingMarks(opening, px, units) {
   ];
 }
 
+// A strip's segments: a dot where each one starts and ends, and a pill with
+// its name and its LEDs.
+
+function stripMarks(item, px) {
+  const strip = item.strip;
+  const count = strip?.led_count;
+  if (!count) return [];
+  const at = (led) => geo.pointAlong(item.path, strip.reversed ? 1 - led / count : led / count);
+  const ends = new Set();
+  const pills = [];
+  for (const seg of strip.segments || []) {
+    ends.add(seg.start).add(seg.stop);
+    pills.push(pill(at((seg.start + seg.stop) / 2), `${seg.name || `Segment ${seg.id}`} ${seg.start}–${seg.stop - 1}`, px, { cls: "segment" }));
+  }
+  const ticks = [...ends].map((led) => at(led)).map(([cx, cy]) => s("circle", { class: "ov-tick", cx, cy, r: 3.5 * px }));
+  return [...ticks, ...pills];
+}
+
 function itemMarks(item, px) {
   if (item.path) {
+    const last = item.path.length - 1;
+    const closed = last > 2 && geo.samePoint(item.path[0], item.path[last], 0);
+    const zero = item.strip?.reversed ? item.path[last] : item.path[0];
     return [
       s("polyline", { class: "ov-outline open", points: points(item.path) }),
-      ...item.path.map((p, index) => handle("path", p, px, { index })),
-      label(geo.add(item.path[0], [0, -LABEL_GAP * px]), "LED 0", px),
+      ...item.path.map((p, index) => (closed && index === last ? null : handle("path", p, px, { index }))),
+      ...stripMarks(item, px),
+      label(geo.add(zero, [0, -LABEL_GAP * px]), "LED 0", px),
     ];
   }
   const [w, d] = item.size;
@@ -451,6 +473,7 @@ export function pathPreview(path, cursor, px, units, closing = false) {
   const all = cursor ? [...path, cursor] : path;
   const out = [s("polyline", { class: "ov-draft open", points: points(all) })];
   if (closing && path.length >= 2 && cursor) out.push(line(cursor, path[0], "ov-guide"));
+  if (!closing && path.length > 2) out.push(s("circle", { class: "ov-handle ring", cx: path[0][0], cy: path[0][1], r: HANDLE * 1.5 * px }));
   path.forEach((p, i) => {
     const first = i === 0 && closing;
     out.push(s("circle", { class: `ov-handle ${first ? "ring" : ""}`, cx: p[0], cy: p[1], r: (first ? HANDLE * 1.5 : HANDLE * 0.8) * px }));

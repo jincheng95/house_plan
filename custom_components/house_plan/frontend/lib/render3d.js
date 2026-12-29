@@ -15,7 +15,7 @@ import { STUB, makeProjection, paintOrder, screenBounds } from "./project.js";
 import { itemState, normalise } from "./state.js";
 import { lightPool, sourceHeight, pointsUp, slicePath } from "./light.js";
 import {
-  makeContext, shared, gradient, pruneDefs, unit, roomsLayer, zonesLayer, poolsLayer, poolFor, wallsFor, wallThickness, stripParts,
+  makeContext, shared, gradient, pruneDefs, unit, roomsLayer, zonesLayer, poolsLayer, poolFor, wallsFor, stripParts,
   labelPoint, rootClass, itemAttrs, openingButton, tally, childWithClass, swapChildren, kindOf,
 } from "./render2d.js";
 import { categoryClass } from "./render_styles.js";
@@ -133,6 +133,22 @@ function pieceAttrs(ctx, opening) {
   return { "data-type": "opening", "data-id": opening.id, ...(opening.kind === "window" ? openingButton(ctx, opening) : {}) };
 }
 
+// Every wall stands this deep in 3D. An outer wall grows outward from the
+// room's edge, so the room keeps its drawn size. A wall between two rooms
+// straddles the edge.
+
+const WALL_DEPTH = 100;
+
+// How far a wall reaches to each side of its line, as `[low, high]` along its
+// left normal `n`. With one room in view, each of its walls is an outer wall.
+function wallReach(ctx, floor, wall, n) {
+  const own = ctx.opts.room || (wall.exterior ? wall.rooms[0] : null);
+  const room = own && floor.rooms.find((r) => r.id === own);
+  if (!room) return [-WALL_DEPTH / 2, WALL_DEPTH / 2];
+  const inside = pointInPolygon(add(midpoint(wall.a, wall.b), mul(n, 10)), room.polygon);
+  return inside ? [-WALL_DEPTH, 0] : [0, WALL_DEPTH];
+}
+
 function wallSolids(scene, floor, base, walls) {
   const { projection, ctx } = scene;
   const height = ceilingOf(ctx.plan, floor);
@@ -142,17 +158,24 @@ function wallSolids(scene, floor, base, walls) {
 
   for (const wall of walls) {
     const lowered = scene.cutaway && facesViewer(wall, floor, projection);
-    const t = wallThickness(ctx, wall) / 2;
     const dir = unit(sub(wall.b, wall.a));
     const n = [-dir[1], dir[0]];
+    const [low, high] = wallReach(ctx, floor, wall, n);
     const len = Math.hypot(...sub(wall.b, wall.a));
-    const grow = (p) => (ends.get(`${p[0]},${p[1]}`) > 1 ? t : 0);
+
+    // A wall runs on past a corner to fill it, unless that would reach into a room.
+    const grow = (p, sign) => {
+      if (ends.get(`${p[0]},${p[1]}`) < 2) return 0;
+      const by = Math.max(-low, high);
+      const probe = add(add(p, mul(dir, (sign * by) / 2)), mul(n, (low + high) / 2 || by / 2));
+      return floor.rooms.some((room) => pointInPolygon(probe, room.polygon)) ? 0 : by;
+    };
     const pieces = wallPieces(wall, floor.openings || [], height, lowered);
 
     pieces.forEach((piece, index) => {
-      const from = piece.from <= 1 ? -grow(wall.a) : piece.from;
-      const to = piece.to >= len - 1 ? len + grow(wall.b) : piece.to;
-      const corner = (along, side) => add(add(wall.a, mul(dir, along)), mul(n, side * t));
+      const from = piece.from <= 1 ? -grow(wall.a, -1) : piece.from;
+      const to = piece.to >= len - 1 ? len + grow(wall.b, 1) : piece.to;
+      const corner = (along, side) => add(add(wall.a, mul(dir, along)), mul(n, side > 0 ? high : low));
       const footprint = [corner(from, 1), corner(to, 1), corner(to, -1), corner(from, -1)];
       const P = (pt, z) => projection.point(pt[0], pt[1], base + z);
       const faces = [];

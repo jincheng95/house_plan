@@ -28,7 +28,15 @@ const OPENING_KINDS = [
 ];
 
 const OPENING_TITLES = { door: "Door", window: "Window", archway: "Archway" };
-const SHAPES = { rect: "Rectangle", round: "Round", oval: "Oval", arch: "Arched" };
+const SHAPES = {
+  rect: "Rectangle",
+  round: "Round",
+  oval: "Oval",
+  arch: "Arched",
+  back: "Head on the back wall",
+  left: "Head on the left end",
+  right: "Head on the right end",
+};
 const STAIRS = "structure.stairs";
 const MIN_ROOM_SIDE = 300;
 const MIN_OPENING = 200;
@@ -443,6 +451,7 @@ export class Inspector {
       this.positionSection(item, room),
       this.sizeSection(item),
       item.strip ? this.stripSection(item, change) : null,
+      item.strip ? this.segmentsSection(item, change, hass) : null,
       item.kind === STAIRS
         ? field(
             "Leads to",
@@ -455,7 +464,6 @@ export class Inspector {
       this.advancedSection(
         passive && !item.entity_id ? entity : null,
         item.light ? this.lightSection(item, change) : null,
-        item.strip ? this.segmentsSection(item, change, hass) : null,
         this.rolesSection(item, change, hass),
         this.absoluteSection(item),
         this.notesField(item, patch),
@@ -503,7 +511,7 @@ export class Inspector {
         height("floor", "Above floor", { min: LIMITS.itemZ[0], max: LIMITS.itemZ[1] }),
         height("ceiling", "Below ceiling", { min: 0, max: LIMITS.itemZ[1] }),
       ),
-      h("p", { class: "help" }, "Left, right, back and front are the item's own sides, so they turn with it. Gaps run to the face of the wall."),
+      h("p", { class: "help" }, "Left, right, back and front are the item's own sides, so they turn with it. Gaps run to the wall."),
     );
   }
 
@@ -591,6 +599,13 @@ export class Inspector {
   stripSection(item, change) {
     const strip = item.strip;
     const [min, max] = LIMITS.ledCount;
+    const floor = this.view.floor;
+    const start = [item.path[0][0], item.path[0][1]];
+    const room = floor && (geo.roomAt(floor, start) || model.findRoom(floor, this.view.scope.room));
+
+    // The loop keeps the strip's own distance from the wall.
+    const near = room && geo.nearestWall(start, geo.edges(room.polygon).map(([a, b]) => ({ a, b })));
+    const inset = near && near.distance <= 400 ? Math.round(near.distance) : 50;
     return this.section(
       "LED strip",
       h(
@@ -599,6 +614,11 @@ export class Inspector {
         this.number("strip.count", "LED count", strip.led_count, (v) => change((target) => (target.strip.led_count = Math.round(v))), { min, max }),
         checkbox(strip.reversed, (v) => change((target) => (target.strip.reversed = v)), "LED 0 at the far end", { "data-key": "strip.reversed" }),
       ),
+      this.actions(
+        room ? button("Run around the room", () => change((target) => model.loopStrip(target, room, inset)), "outline", { icon: "mdi:vector-square", title: `Lays the strip around ${room.name || "the room"} as a closed loop, starting at the corner nearest LED 0` }) : null,
+        button("Turn it round", () => change((target) => model.reverseStrip(target)), "outline", { icon: "mdi:swap-horizontal", title: "Runs the strip the other way from the same start" }),
+      ),
+      h("p", { class: "help" }, model.stripClosed(item) ? "The strip is a closed loop: it ends where it starts." : "Each straight run is one drag. End a run on LED 0 to close the loop."),
     );
   }
 
@@ -613,25 +633,32 @@ export class Inspector {
       return h("input", { ...props, onchange });
     };
     const nextId = strip.segments.reduce((top, seg) => Math.max(top, seg.id + 1), 0);
-    const add = () => change((target) => target.strip.segments.push({ id: nextId, start: 0, stop: target.strip.led_count, entity_id: null }));
+    const add = () => change((target) => target.strip.segments.push({ id: nextId, name: "", start: 0, stop: target.strip.led_count, entity_id: null }));
+    const name = (seg, index) =>
+      h("input", { type: "text", "data-key": `seg.${index}.name`, "aria-label": "Segment name", placeholder: `Segment ${seg.id}`, value: seg.name || "", maxlength: 60, onchange: (ev) => segment(index, "name")(ev.target.value.trim()) });
     const picker = (seg, index) =>
       entityPicker({ hass, value: seg.entity_id, domains: ["light"], label: "Segment entity", onChange: segment(index, "entity_id") });
     return this.section(
       "Strip segments",
       strip.segments.length
-        ? h("div", { class: "segment-head muted" }, h("span", null, "Id"), h("span", null, "From"), h("span", null, "Up to"), h("span", null, "Entity"))
+        ? h("div", { class: "segment-head muted" }, h("span", null, "Id"), h("span", null, "First LED"), h("span", null, "Up to"))
         : h("p", { class: "muted" }, "Add a segment for each run of LEDs that has its own light entity."),
       strip.segments.map((seg, index) =>
         h(
           "div",
-          { class: "segment-row" },
-          count(`seg.${index}.id`, "Segment id", seg.id, segment(index, "id")),
-          count(`seg.${index}.start`, "First LED", seg.start, segment(index, "start")),
-          count(`seg.${index}.stop`, "Up to, not including, this LED", seg.stop, segment(index, "stop")),
-          h("span", { class: "grow", "data-key": `seg.${index}.entity` }, picker(seg, index)),
-          iconButton("mdi:close", `Remove segment ${seg.id}`, () => change((target) => target.strip.segments.splice(index, 1))),
+          { class: "strip-segment" },
+          h("div", { class: "segment-name" }, name(seg, index), iconButton("mdi:close", `Remove ${seg.name || `segment ${seg.id}`}`, () => change((target) => target.strip.segments.splice(index, 1)))),
+          h(
+            "div",
+            { class: "segment-row" },
+            count(`seg.${index}.id`, "Segment id", seg.id, segment(index, "id")),
+            count(`seg.${index}.start`, "First LED", seg.start, segment(index, "start")),
+            count(`seg.${index}.stop`, "Up to, not including, this LED", seg.stop, segment(index, "stop")),
+          ),
+          h("div", { "data-key": `seg.${index}.entity` }, picker(seg, index)),
         ),
       ),
+      strip.segments.length ? h("p", { class: "help" }, "Select the strip to see each segment's name and LEDs on the plan.") : null,
       button("Add a segment", add, "small", { icon: "mdi:plus" }),
     );
   }

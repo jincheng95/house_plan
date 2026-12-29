@@ -117,38 +117,68 @@ export const bathtub = {
   },
 };
 
+// Where the shower head hangs: out from the middle of the wall the shape
+// names. `back` is the wall side, -y; `left` and `right` are the ends.
+
+function showerHead(item) {
+  const [w, d] = item.size;
+  const reach = Math.min(w, d) * 0.3;
+  if (item.shape === "left") return { foot: [-w / 2 + 20, 0], at: [-w / 2 + reach, 0] };
+  if (item.shape === "right") return { foot: [w / 2 - 20, 0], at: [w / 2 - reach, 0] };
+  return { foot: [0, -d / 2 + 20], at: [0, -d / 2 + reach] };
+}
+
+// How high a shower head hangs, however tall the stall is.
+
+const HEAD_HEIGHT = 2050;
+
 export const shower = {
   top(item) {
     const [w, d] = item.size;
     const hw = w / 2;
     const hd = d / 2;
-    const head = Math.min(w, d) * 0.11;
+    const size = Math.min(w, d) * 0.11;
+    const { foot, at: [x, y] } = showerHead(item);
     return g(
       null,
       centredRect(w, d, 24, "hp-w"),
       path(moveTo(-hw, -hd) + lineTo(hw, hd) + moveTo(hw, -hd) + lineTo(-hw, hd), "hp-d"),
       circle(0, 0, Math.min(w, d) * 0.06, "hp-b3"),
-      circle(-hw * 0.56, -hd * 0.56, head, "hp-b"),
-      [0, 1, 2, 3, 4].map((i) => circle(-hw * 0.56 + Math.cos(i * 1.257) * head * 0.5, -hd * 0.56 + Math.sin(i * 1.257) * head * 0.5, head * 0.1, "hp-k")),
-      line(-hw, -hd * 0.56, -hw * 0.56 - head, -hd * 0.56, "hp-l hp-thick"),
-      line(-hw, hd, hw, hd, "hp-cool hp-thick"),
+      line(foot[0], foot[1], x, y, "hp-l hp-thick"),
+      circle(x, y, size, "hp-b"),
+      [0, 1, 2, 3, 4].map((i) => circle(x + Math.cos(i * 1.257) * size * 0.5, y + Math.sin(i * 1.257) * size * 0.5, size * 0.1, "hp-k")),
     );
   },
 
-  // A tray, a riser with its head and a glass screen across the front.
+  // A tray and a riser with its head. The glass is an item of its own.
   solid(item, state, env) {
     const [w, d, h] = item.size;
     const [hw, hd] = [w / 2, d / 2];
     const tray = Math.min(60, h * 0.1);
-    const [x, y] = [-hw * 0.56, -hd * 0.56];
-    const top = h * 0.97;
-    const glass = [[-hw, hd - 5, tray], [hw, hd - 5, tray], [hw, hd - 5, h], [-hw, hd - 5, h]];
+    const { foot, at: [x, y] } = showerHead(item);
+    const top = Math.min(h * 0.97, HEAD_HEIGHT);
     const b = build(env);
     b.box([-hw, -hd, 0], [hw, hd, tray], "hp-w", onTop(env, tray, centredRect(w * 0.86, d * 0.86, 20, "hp-d"), circle(0, 0, 45, "hp-b3")));
-    b.cylinder(x, -hd + 20, 11, h * 0.45, top, "hp-b3");
-    b.tube([x, -hd + 20, top - 11], [x, y, top - 11], 11, 11, "hp-b3");
+    b.cylinder(foot[0], foot[1], 11, top * 0.45, top, "hp-b3");
+    b.tube([foot[0], foot[1], top - 11], [x, y, top - 11], 11, 11, "hp-b3");
     b.cylinder(x, y, Math.min(w, d) * 0.11, top - 45, top - 24, "hp-b");
-    b.part([-hw, hd - 10, tray], [hw, hd, h], flat(env, glass, "hp-glass3"));
+    return b.done();
+  },
+};
+
+// A pane of glass standing on the floor, such as the screen beside a shower.
+
+export const glass_screen = {
+  top(item) {
+    const [w, d] = item.size;
+    return g(null, centredRect(w, Math.max(d, 10), 0, "hp-glass"), line(-w / 2, 0, w / 2, 0, "hp-cool hp-thick"));
+  },
+
+  solid(item, state, env) {
+    const [w, d, h] = item.size;
+    const pane = [[-w / 2, 0, 0], [w / 2, 0, 0], [w / 2, 0, h], [-w / 2, 0, h]];
+    const b = build(env);
+    b.part([-w / 2, -d / 2, 0], [w / 2, d / 2, h], flat(env, pane, "hp-glass3"));
     return b.done();
   },
 };

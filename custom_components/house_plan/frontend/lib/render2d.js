@@ -21,6 +21,10 @@ import { symbolFor } from "../symbols/index.js";
 export { RENDER_STYLES } from "./render_styles.js";
 
 const RAD = Math.PI / 180;
+// A wall is a line with no width of its own. It is drawn this many screen
+// pixels wide, and an outer wall wider by the factor.
+
+const WALL_PX = 4;
 const EXTERIOR_FACTOR = 1.6;
 const MIN_ITEM_PX = 14;
 const MAX_BOOST = 8;
@@ -60,7 +64,7 @@ export function makeContext(plan, opts = {}, defs = null) {
     scale: opts.scale || DEFAULT_SCALE,
     selection: opts.selection || new Set(),
     units: opts.units || "metric",
-    thickness: (plan.settings && plan.settings.wall_thickness) || 115,
+    thickness: WALL_PX / (opts.scale || DEFAULT_SCALE),
     shared: new Map(),
     kinds: null,
   };
@@ -133,7 +137,7 @@ function itemShown(ctx, floor, item) {
 // `opts.dimensions` it leaves room for the wall lengths written outside the
 // walls at `opts.scale` pixels per millimetre.
 export function floorBounds(plan, floor, roomId = null, opts = {}) {
-  let pad = (((plan.settings && plan.settings.wall_thickness) || 115) * EXTERIOR_FACTOR) / 2;
+  let pad = (WALL_PX * EXTERIOR_FACTOR) / 2 / (opts.scale || DEFAULT_SCALE);
   if (opts.dimensions) pad += DIMENSION_REACH_PX / (opts.scale || DEFAULT_SCALE);
   const points = roomsOf(floor, roomId).flatMap((r) => r.polygon);
   if (!points.length) for (const item of floor.items || []) points.push([item.position[0], item.position[1]]);
@@ -359,6 +363,8 @@ export function poolsLayer(ctx, floor) {
 
 // --- Walls ---
 
+// How wide a wall is drawn, in plan millimetres at the drawing's scale.
+
 export function wallThickness(ctx, wall) {
   return wall.exterior ? ctx.thickness * EXTERIOR_FACTOR : ctx.thickness;
 }
@@ -451,7 +457,7 @@ function drawOpening(ctx, opening, walls) {
   const { a, b } = opening;
   const mid = mul(add(a, b), 0.5);
   const wall = wallAt(walls, mid);
-  const t = (wall ? wallThickness(ctx, wall) : ctx.thickness) / 2 + 2;
+  const t = (wall ? wallThickness(ctx, wall) : ctx.thickness) / 2 + 2 / ctx.scale;
   const dir = unit(sub(b, a));
   const left = [dir[1], -dir[0]];
   const gap = [add(a, mul(left, t)), add(b, mul(left, t)), add(b, mul(left, -t)), add(a, mul(left, -t))];
@@ -474,7 +480,7 @@ function drawOpening(ctx, opening, walls) {
       s("line", { x1: hinge[0], y1: hinge[1], x2: end[0], y2: end[1], class: open > 0 ? "hp-leaf hp-leaf-open" : "hp-leaf" }),
     );
   } else if (opening.kind === "window") {
-    const lines = [-t + 2, 0, t - 2].map((k) => {
+    const lines = [-t, 0, t].map((k) => {
       const p = add(a, mul(left, k));
       const q = add(b, mul(left, k));
       return `M${num(p[0])} ${num(p[1])} L${num(q[0])} ${num(q[1])}`;

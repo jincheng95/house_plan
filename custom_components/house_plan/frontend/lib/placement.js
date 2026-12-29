@@ -8,7 +8,8 @@
 // A plane is one of:
 //   wall     { kind, room, a, dir, normal, length, height, offset }
 //            `normal` points into the room, and the face stands `offset`
-//            from the wall's centre line `a` + `dir`
+//            from the room's edge `a` + `dir`. A wall has no width, so
+//            `offset` is zero.
 //   floor    { kind, room, z, polygon }
 //   ceiling  { kind, room, z, polygon }
 //   top      { kind, z, item }
@@ -68,21 +69,21 @@ export const meetLevel = (ray, z) => meet(ray, [0, 0, z], [0, 0, 1]);
 
 // The wall faces of a room, one per edge, seen from inside.
 
-export function roomFaces(room, height, thickness) {
+export function roomFaces(room, height) {
   return geo.edges(room.polygon).map(([a, b]) => {
     const length = geo.distance(a, b);
     let normal = geo.normal(a, b);
     if (!geo.pointInPolygon(geo.add(geo.midpoint(a, b), geo.scale(normal, 20)), room.polygon)) normal = geo.scale(normal, -1);
-    return { kind: "wall", room: room.id, a, dir: geo.scale(geo.sub(b, a), 1 / length), normal, length, height, offset: thickness / 2 };
+    return { kind: "wall", room: room.id, a, dir: geo.scale(geo.sub(b, a), 1 / length), normal, length, height, offset: 0 };
   });
 }
 
 // The faces as a cutaway view draws them: a wall between two rooms is a low stub.
 
-function drawnFaces(floor, rooms, heightOf, thickness) {
+function drawnFaces(floor, rooms, heightOf) {
   return geo.deriveWalls(floor).flatMap((wall) =>
     rooms.filter((room) => wall.rooms.includes(room.id)).map((room) => {
-      const face = roomFaces(room, heightOf(room), thickness).find((f) => {
+      const face = roomFaces(room, heightOf(room)).find((f) => {
         const mid = geo.midpoint(wall.a, wall.b);
         return Math.abs(geo.dot(geo.sub(mid, f.a), f.normal)) < 1 && geo.distanceToSegment(mid, f.a, geo.add(f.a, geo.scale(f.dir, f.length))) < 1;
       });
@@ -117,9 +118,8 @@ export function targetPlanes(plan, floor, kind, { room = null, projection, cutaw
   const tops = floor.items
     .filter((item) => hasTop(item, kindOf(item.kind)) && itemInRoom(floor, room, item))
     .map((item) => ({ kind: "top", z: item.position[2] + item.size[2], item }));
-  const thickness = plan.settings.wall_thickness;
   const whole = kind?.mount === "wall" || !cutaway;
-  const faces = whole ? rooms.flatMap((r) => roomFaces(r, heightOf(r), thickness)) : drawnFaces(floor, rooms, heightOf, thickness);
+  const faces = whole ? rooms.flatMap((r) => roomFaces(r, heightOf(r))) : drawnFaces(floor, rooms, heightOf);
   return [...ground, ...tops, ...faces.filter((f) => projection.facing(...f.normal) > EPS)];
 }
 
@@ -208,7 +208,7 @@ export function seatOn(hit, kind, size, { plan, floor, free = false }) {
 export function wallOf(plan, floor, item) {
   const room = geo.roomAt(floor, item.position);
   if (!room || item.path) return null;
-  const faces = roomFaces(room, ceilingAt(plan, floor, item.position), plan.settings.wall_thickness);
+  const faces = roomFaces(room, ceilingAt(plan, floor, item.position));
   return (
     faces.find((face) => {
       const from = geo.sub(flat(item.position), face.a);

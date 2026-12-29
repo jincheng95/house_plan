@@ -80,6 +80,42 @@ export function interiorPoint(polygon) {
   return tries.find((pt) => pointInPolygon(pt, polygon)) || middle;
 }
 
+// The polygon with every edge moved `by` into it. Corners stay corners. The
+// points keep their order and are rounded to whole millimetres.
+
+export function insetPolygon(polygon, by) {
+  const n = polygon?.length || 0;
+  if (n < 3) return [];
+  const turn = signedArea(polygon) > 0 ? 1 : -1;
+  const lines = polygon.map((a, i) => {
+    const b = polygon[(i + 1) % n];
+    const len = distance(a, b) || 1;
+    const dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+    const inward = [-dir[1] * turn, dir[0] * turn];
+    return { at: add(a, scale(inward, by)), dir };
+  });
+  return polygon.map((corner, i) => {
+    const [before, after] = [lines[(i + n - 1) % n], lines[i]];
+    const den = cross(before.dir, after.dir);
+    if (Math.abs(den) < 1e-9) return roundPoint(after.at);
+    const k = cross(sub(after.at, before.at), after.dir) / den;
+    return roundPoint(add(before.at, scale(before.dir, k)));
+  });
+}
+
+// The point a fraction of the way along a path, 0 at its start and 1 at its end.
+
+export function pointAlong(path, fraction) {
+  const total = pathLength(path);
+  let left = Math.min(1, Math.max(0, fraction)) * total;
+  for (let i = 1; i < path.length; i += 1) {
+    const len = distance(path[i - 1], path[i]);
+    if (left <= len || i === path.length - 1) return add(path[i - 1], scale(sub(path[i], path[i - 1]), len ? Math.min(1, left / len) : 0));
+    left -= len;
+  }
+  return path[0];
+}
+
 export function polygonArea(polygon) {
   return polygon && polygon.length >= 3 ? Math.abs(signedArea(polygon)) : 0;
 }
@@ -396,10 +432,10 @@ function clipToStrip(a, b, half) {
 // or null where no wall lies that way. `from` is on the box and `to` on the
 // wall. The gap is negative where the box reaches past the wall.
 //
-// The edges of `room` and `walls` (`{ a, b }`) are wall centre lines. `face` is
-// the distance from a centre line to the wall's surface, so a gap ends on the
-// surface a tape measure would touch. `walls` alone serve an item outside
-// every room.
+// The edges of `room` and `walls` (`{ a, b }`) are the walls, which have no
+// width. `face` moves every wall that far towards the item, for a caller
+// that gives its walls a depth. `walls` alone serve an item outside every
+// room.
 
 export function clearances(item, room, walls = [], { face = 0 } = {}) {
   const centre = [item.position[0], item.position[1]];

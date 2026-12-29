@@ -15,6 +15,10 @@ const DRAG_START = 4;
 const SNAP_PIXELS = 10;
 const WALL_PIXELS = 28;
 
+// How near the first point a strip's run must end to close the loop.
+
+const CLOSE_PIXELS = 14;
+
 // How near a click must come to a door, a window or an item to pick it.
 
 const OPENING_PIXELS = 12;
@@ -48,10 +52,10 @@ export const TOOLS = [
   spec("cut", "x", "mdi:vector-difference-ab", "Cut part", "Drag a rectangle over a part of the selected room to remove it, such as a staircase. Hold Shift to add it instead.", FLOORPLAN, "shape"),
   spec("device", "i", "mdi:devices", "Device", "Pick a Home Assistant device from the list, then click the plan to place it.", AREA, "place"),
   spec("item", "f", "mdi:sofa-outline", "Furniture", "Pick furniture, or anything else that is not in Home Assistant, then click the plan to place it.", AREA, "place"),
-  spec("strip", "s", "mdi:led-strip-variant", "LED strip", "Click along the strip's path, starting at LED 0. Double-click or press Enter to finish.", AREA, "place"),
+  spec("strip", "s", "mdi:led-strip-variant", "LED strip", "Hold and drag each straight run, starting at LED 0. Let go on the first point to close the loop, or press Enter to finish.", AREA, "place"),
   spec("zone", "z", "mdi:select-drag", "Zone", "Drag a rectangle inside a room to mark a zone.", AREA, "place"),
-  spec("door", "d", "mdi:door", "Door", "Click a wall to add a door.", BOTH, "opening"),
-  spec("window", "w", "mdi:window-closed-variant", "Window", "Click a wall to add a window.", BOTH, "opening"),
+  spec("door", "d", "mdi:door", "Door", "Hold on a wall and drag along it to draw a door.", BOTH, "opening"),
+  spec("window", "w", "mdi:window-closed-variant", "Window", "Hold on a wall and drag along it to draw a window.", BOTH, "opening"),
   spec("measure", "m", "mdi:tape-measure", "Measure", "Click two points, or drag, to measure a distance.", BOTH, "measure"),
 ];
 
@@ -272,14 +276,14 @@ export class Interaction {
     const view = this.view;
     const tool = view.tool;
     if (tool === "door" || tool === "window") {
-      const span = this.target(ev)?.type === "opening" ? null : this.openingSpan(ev, tool);
-      view.draft = span ? { kind: "opening", hover: true, ...span } : null;
-      view.snap = null;
+      const wall = this.target(ev)?.type === "opening" ? null : this.openingWall(this.point(ev));
+      view.draft = null;
+      view.snap = wall ? { guides: [{ a: wall.a, b: wall.b }], kind: "edge", point: null } : null;
     } else if (tool === "room" && view.draft?.points) view.draft.cursor = this.cornerPoint(ev);
     else if (tool === "room" || tool === "add" || tool === "cut") this.snapped(ev);
     else if (tool === "strip") {
       const at = this.snapped(ev);
-      if (view.draft?.kind === "strip") view.draft.cursor = at;
+      if (view.draft?.kind === "strip" && view.draft.points.length > 1) view.draft.cursor = at;
     } else if (PLACING.includes(tool) && view.armedKind) {
       this.preview(ev, view.armedKind, view.armedLink);
     } else if (tool === "measure") {
@@ -376,7 +380,7 @@ export class Interaction {
     const view = this.view;
     const room = model.findRoom(floor, view.scope.room) || geo.roomAt(floor, item.position);
     const inside = room && itemInRoom(floor, room.id, item);
-    const options = { face: view.plan.settings.wall_thickness / 2, reach: Math.max(view.plan.settings.grid, FLUSH_PIXELS * this.canvas.px) };
+    const options = { reach: Math.max(view.plan.settings.grid, FLUSH_PIXELS * this.canvas.px) };
     return inside ? geo.flushTo(item, room, [], options) : geo.flushTo(item, null, geo.roomEdges(floor), options);
   }
 
@@ -465,7 +469,7 @@ export class Interaction {
 
     const own = scoped && model.findRoom(floor, scoped);
     if (own && !geo.pointInPolygon(geo.add(on, geo.scale(normal, 20)), own.polygon)) normal = geo.scale(normal, -1);
-    const off = size[1] / 2 + this.view.plan.settings.wall_thickness / 2;
+    const off = size[1] / 2;
     const position = geo.roundPoint(geo.add(on, geo.scale(normal, off)));
     return { position, rotation: facing(normal), guide: { a: wall.a, b: wall.b } };
   }
@@ -554,7 +558,11 @@ export class Interaction {
         kind: "handle",
         step: (ev) => {
           const to = this.snapped(ev, { floor });
-          const path = base.map((p, i) => (i === index ? [to[0], to[1], p[2]] : p));
+          // The two ends of a closed loop move as one.
+          const last = base.length - 1;
+          const joined = last > 2 && geo.samePoint(base[0], base[last], 0) && (index === 0 || index === last);
+          const moves = (i) => i === index || (joined && (i === 0 || i === last));
+          const path = base.map((p, i) => (moves(i) ? [to[0], to[1], p[2]] : p));
           edit((f) => model.setStripPath(model.findItem(f, id), path));
         },
       };
@@ -734,8 +742,8 @@ export class Interaction {
       if (model.cleanPolygon(draft.points).length < 3) view.ctx.toast("Click at least three corners to make a room.");
       else this.addRoom(draft.points);
     } else if (draft?.kind === "strip") {
-      const path = model.cleanPolygon(draft.points);
-      if (path.length < 2 || geo.samePoint(path[0], path[path.length - 1])) view.ctx.toast("Click at least two points for a strip.");
+      const path = model.cleanPath(draft.points);
+      if (path.length < 2) view.ctx.toast("Hold and drag to draw the strip's first run.");
       else {
         const kind = (view.armedKind?.linear && view.armedKind) || view.catalogue.byId["light.strip"] || view.catalogue.kinds.find((k) => k.linear);
         const points = path.map((p) => [p[0], p[1], kind.z ?? 0]);
@@ -748,33 +756,43 @@ export class Interaction {
     view.drawOverlay();
   }
 
-  openingSpan(ev, kind) {
+  // The wall a door or window would sit on at this point, or null.
+
+  openingWall(at) {
     const floor = this.view.floor;
-    if (!floor) return null;
-    const at = this.point(ev);
-    const wall = model.wallUnder(floor, at, WALL_PIXELS * this.canvas.px);
-    const span = wall && model.seatOpening(wall, at, model.OPENING_DEFAULTS[kind].width);
-    return span ? { ...span, wall, at } : null;
+    return floor ? model.wallUnder(floor, at, WALL_PIXELS * this.canvas.px) : null;
   }
 
-  // A click on a door or window that is already there selects it.
+  // A door or window is drawn by holding on a wall and dragging along it. A
+  // click on one that is already there selects it.
 
   openingDown(ev, start) {
     const view = this.view;
     const kind = view.tool;
+    const wall = this.openingWall(start.at);
+    const grid = (move) => (move.altKey ? 0 : view.plan.settings.grid);
+    const span = (move) => wall && model.spanOnWall(wall, start.at, this.point(move), grid(move));
     return {
       ...start,
       kind: "draw",
+      step: (move) => {
+        const drawn = span(move);
+        view.draft = drawn ? { kind: "opening", ...drawn } : null;
+        view.snap = wall ? { guides: [{ a: wall.a, b: wall.b }], kind: "edge", point: null } : null;
+      },
+      end: (up) => {
+        const drawn = span(up);
+        view.draft = null;
+        if (!wall) return view.ctx.toast(view.floor?.rooms.length ? "Start on a wall." : "Draw a room first; doors and windows sit on walls.");
+        if (!drawn) return view.ctx.toast(`Drag further along the wall. A ${kind} is at least ${view.format(model.MIN_OPENING)} wide.`);
+        const opening = this.store.edit((plan) => model.addOpening(plan, view.floorId, kind, drawn.a, { span: drawn }));
+        view.setTool("select");
+        view.select({ type: "opening", id: opening.id });
+      },
       click: (up) => {
         const there = this.target(up);
         if (there?.type === "opening") return this.pick(there);
-        const span = this.openingSpan(up, kind);
-        const where = view.floor?.rooms.length ? "Click on a wall." : "Draw a room first; doors and windows sit on walls.";
-        if (!span) return view.ctx.toast(where);
-        const opening = this.store.edit((plan) => model.addOpening(plan, view.floorId, kind, span.at, { wall: span.wall }));
-        view.draft = null;
-        view.setTool("select");
-        view.select({ type: "opening", id: opening.id });
+        view.ctx.toast(`Hold on a wall and drag along it to draw a ${kind}.`);
       },
     };
   }
@@ -872,18 +890,39 @@ export class Interaction {
     view.select({ type: selection.type, id: selection.id });
   }
 
+  // A strip is drawn one straight run at a time: hold, drag, let go. The
+  // first run starts where the pointer went down, and each later one carries
+  // on from the end of the last. Letting go on the first point closes the
+  // loop and ends the strip.
+
   stripDown(ev, start) {
     const view = this.view;
-    const at = this.snapped(ev);
+    const drawn = view.draft?.kind === "strip" ? view.draft.points : [];
+    const points = drawn.length ? drawn : [this.snapped(ev)];
+    const first = points[0];
+    const reach = CLOSE_PIXELS * this.canvas.px;
+    const end = (move) => {
+      const at = this.snapped(move);
+      const closes = points.length > 2 && geo.distance(at, first) <= reach;
+      return { at: closes ? first : at, closes };
+    };
     return {
       ...start,
       kind: "draw",
       tap: "draw",
       double: () => this.finish(),
-      click: () => {
-        const points = view.draft?.kind === "strip" ? view.draft.points : [];
-        view.draft = { kind: "strip", points: [...points, at], cursor: at };
+      step: (move) => {
+        const { at, closes } = end(move);
+        view.draft = { kind: "strip", points, cursor: at, closes };
       },
+      end: (up) => {
+        const { at, closes } = end(up);
+        if (geo.distance(at, points[points.length - 1]) < 1) return;
+        view.draft = { kind: "strip", points: [...points, at], cursor: null };
+        if (closes) this.finish();
+        else view.renderHint();
+      },
+      click: () => view.ctx.toast(drawn.length > 1 ? "Hold and drag the next run, or press Enter to finish." : "Hold and drag to draw the strip's first run."),
     };
   }
 

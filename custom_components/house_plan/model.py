@@ -84,7 +84,11 @@ class PlanError(ValueError):
 
 @dataclass(slots=True)
 class Settings:
-    """Plan-wide settings."""
+    """Plan-wide settings.
+
+    A wall is a line with no width, so nothing reads `wall_thickness`. The
+    key stays so that plans stored with it still load.
+    """
 
     north: float = DEFAULT_NORTH
     grid: int = DEFAULT_GRID
@@ -147,6 +151,7 @@ class Segment:
     start: int
     stop: int
     entity_id: str | None
+    name: str = ""
 
 
 @dataclass(slots=True)
@@ -581,7 +586,7 @@ class _Check:
         segments = []
         seen: set[int] = set()
         for p, entry in self.records(data, "segments", path):
-            part = self.table(entry, p, ("id", "start", "stop", "entity_id"))
+            part = self.table(entry, p, ("id", "name", "start", "stop", "entity_id"))
             if part is None:
                 continue
             segment = Segment(
@@ -589,6 +594,7 @@ class _Check:
                 start=self.number(part, "start", p, (0, LED_COUNT[1])),
                 stop=self.number(part, "stop", p, (0, LED_COUNT[1])),
                 entity_id=self.entity(part.get("entity_id"), f"{p}.entity_id"),
+                name=self.text(part, "name", p),
             )
             if segment.id in seen:
                 self.fail(f"{p}.id", "is used by another segment of this strip")

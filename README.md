@@ -35,11 +35,12 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - A part added over the room next door takes that floor from it, so the two rooms never overlap.
    - Double-click a wall to add a corner to a room.
 3. Select a room and type its exact width and depth in the inspector. Lengths show in metres, feet and inches, or inches. The unit button over the plan steps through them, and Settings has the same choice. It starts from your Home Assistant unit system.
-4. Add doors and windows with the Door and Window tools by clicking a wall.
+4. Add a door or a window with the Door and Window tools. Hold on a wall and drag along it, and the opening runs from where you pressed to where you let go.
+   - A wall is a line with no width. A room's size is the size of its floor, and every gap is measured to that line. The 3D view gives each wall the same depth, standing outside the room.
 5. Switch to **Area plan** and pick the **Device** tool. It lists the Home Assistant devices that are not on the plan yet, by room. Pick a room above the plan to see only its area. The **Devices** tab can place a whole room at once.
    - A click beside a door, a window or a small item selects it, ahead of the room around it. The Door and Window tools select a door or window that is already under the click.
    - In Floor plan, click a room to select it and click it again to open it in Area plan.
-   - An item placed or dragged near a wall sits flush on the wall's face. Hold Alt to place it freely.
+   - An item placed or dragged near a wall sits flush on the wall. Hold Alt to place it freely.
    - Select an item to see its gap to each wall. Click a gap, type a length, and the item moves to match.
    - The rulers along the top and left edges count from the room's top left corner. They mark the pointer and shade the span of the item you place or select. The ruler button over the plan hides them.
 6. Add furniture and anything else that is not in Home Assistant with the **Furniture** tool. The editor opens the view that suits the item, and you can switch view before you place it.
@@ -55,7 +56,10 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - Click a distance or a height in 3D to type it.
    - For a sink in a vanity, place the vanity first, then click its top in 3D. The sink hangs in the top with its rim level.
    - Select a window in 3D to drag its lower and upper edges.
-7. For an LED strip, use the LED strip tool and click along its route. Enter its LED count so each LED has a position.
+7. For an LED strip, use the LED strip tool. Hold and drag each straight run, starting at LED 0. Each run carries on from the end of the last. Let go on the first point to close the loop, or press Enter to finish.
+   - **Run around the room** lays a selected strip around its room as a closed loop, from the corner nearest LED 0. **Turn it round** runs it the other way.
+   - Enter its LED count, then add a segment for each run of LEDs with its name, first LED and end. A selected strip shows each segment's name and LEDs on the plan.
+   - A shower fills the room's height, and its Shape sets which wall the head hangs from. A glass screen is an item of its own.
 8. Press **Save**.
 
 | Tab | Use |

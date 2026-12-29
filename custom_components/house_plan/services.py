@@ -234,6 +234,8 @@ def _create_item(hass: HomeAssistant, plan: dict[str, Any], data: dict[str, Any]
     if len(position) == 2:
         room = room or geometry.room_at(floor, position)
         position.append(catalogue.default_z(kind, resolve.ceiling_height(floor, room), size[2]))
+    if fields.get("size") is None and catalogue.KINDS[kind].get("full_height"):
+        size[2] = resolve.ceiling_height(floor, room or geometry.room_at(floor, position))
     item = {
         "id": new_id(plan, PREFIX_ITEM),
         "entity_id": entity_id,
