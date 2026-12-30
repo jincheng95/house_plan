@@ -2,6 +2,7 @@
 // falls back to a labelled box. An item whose `model` is in the catalogue's
 // list of models takes that model's drawings in place of the kind's. Products
 // and their drawings are the house's own and load from outside this package.
+// A model from a furniture pack carries its `parts` and is drawn from them.
 //
 // Every symbol answers three calls. All take `(item, state, env)` and return
 // one SVG group in millimetres:
@@ -30,6 +31,7 @@ import * as appliances from "./appliances.js";
 import * as furniture from "./furniture.js";
 import * as fixtures from "./fixtures.js";
 import * as structure from "./structure.js";
+import { packDrawing } from "./pack.js";
 
 const SYMBOLS = {
   ...lighting, ...controls, ...sensors, ...climate, ...media, ...appliances, ...furniture, ...fixtures, ...structure,
@@ -115,7 +117,8 @@ function wrap(symbol, kindId, catalogue) {
   const group = (state, env, node) => s("g", { class: `hp-sym${state.available ? "" : " hp-unavail"}${env.selected ? " hp-selected" : ""}` }, node);
   const drawing = (item) => {
     const model = item.model ? modelFor(kindId, item.model, catalogue) : null;
-    return { ...symbol, ...((model && models[model.drawing]) || {}) };
+    const own = model && (models[model.drawing] || (model.parts ? packDrawing(model) : null));
+    return { ...symbol, ...(own || {}) };
   };
 
   return {

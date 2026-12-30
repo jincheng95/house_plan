@@ -71,6 +71,7 @@ Floor plan shows what stands in the rooms faintly and does not pick it. Area pla
    - A selected item that stands in another item, in a door's swing or through a wall shows red, and **Nearest free place** moves it clear. The plan lists every such warning with **Go to** and **Repair**.
    - What stands on a table or a chest moves and turns with it.
    - **Trace a picture** on a floor lays a photo or scan of a floor plan under the plan. Measure one known wall on it with the Measure tool to set its scale. The picture stays in the browser.
+   - **Furniture packs.** Put a pack in the `home3d-pack` format (version 2) into `house_plan/packs/` in the Home Assistant configuration folder and restart. Its items show up under **Variant** on the kind they suit, drawn from the pack's own parts in the plan and in 3D. **Settings → Furniture packs** lists each pack with its publisher and licence.
    - **Settings → Restore points** lists the last 30 saved plans. Restoring one saves it as the plan.
    - **Cover** says how the LEDs meet the room. Bare shows each LED, a diffuser shows one even line, and a recessed strip, as in a drop ceiling, shows only its glow.
    - **First LED** is the number the controller gives the strip's first LED. Draw a second strip for a run on another output of the same controller, and start it where the first one ends.

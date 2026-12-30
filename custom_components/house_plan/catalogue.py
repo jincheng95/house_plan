@@ -2,7 +2,8 @@
 
 `catalogue.json` is read once, when this module is imported. It lists kinds
 only. Products are local: a house lists the ones it owns in
-`<config>/house_plan/models.json`, with their drawings in `models.js` beside it.
+`<config>/house_plan/models.json`, with their drawings in `models.js` beside
+it, and keeps furniture packs in `packs` (see `packs.py`).
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ import logging
 from pathlib import Path
 import re
 from typing import Any
+
+from . import packs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,6 +45,7 @@ def load(path: Path = CATALOGUE_PATH) -> dict[str, Any]:
     for kind in data["kinds"]:
         kind.setdefault("place", PLACE_BY_MOUNT[kind["mount"]])
     data.setdefault("models", [])
+    data.setdefault("packs", [])
     return data
 
 
@@ -69,7 +73,8 @@ def read_local(folder: Path) -> int | None:
     """Take the house's own products from `folder` into the catalogue.
 
     `models.json` is a list of `{names, kind, size, drawing}`. An entry that
-    names an unknown kind or has a bad size is left out with a warning.
+    names an unknown kind or has a bad size is left out with a warning. The
+    furniture packs in the folder's `packs` add their items as products too.
     Returns the change time of `models.js` in the same folder, or None when
     the house has no drawings of its own.
     """
@@ -86,7 +91,8 @@ def read_local(folder: Path) -> int | None:
             models.append(entry)
         else:
             _LOGGER.warning("Skipped a product in %s: %s", folder / LOCAL_MODELS, entry)
-    CATALOGUE["models"] = models
+    drawn, CATALOGUE["packs"] = packs.read(folder / packs.PACKS_FOLDER, KINDS, CATALOGUE["pack_kinds"])
+    CATALOGUE["models"] = models + drawn
     try:
         return (folder / LOCAL_DRAWINGS).stat().st_mtime_ns
     except OSError:

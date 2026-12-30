@@ -101,5 +101,257 @@
     {"id": "structure.fireplace", "label": "Fireplace", "category": "structure", "symbol": "fireplace", "size": [1300, 450, 1200], "mount": "floor", "z": 0, "place": "floor", "match": {"domains": ["switch", "climate", "light"], "keywords": ["fireplace"]}},
     {"id": "structure.column", "label": "Column", "category": "structure", "symbol": "column", "size": [300, 300, 2440], "mount": "floor", "z": 0, "place": "floor", "full_height": true},
     {"id": "structure.closet", "label": "Closet", "category": "structure", "symbol": "closet", "size": [1500, 650, 2440], "mount": "floor", "z": 0, "place": "floor", "full_height": true}
-  ]
+  ],
+  "pack_kinds": {
+    "lights": {
+      "ceiling": "light.ceiling",
+      "panel": "light.ceiling",
+      "downlight": "light.recessed",
+      "spot": "light.spot",
+      "pendant": "light.pendant",
+      "floor": "light.floor_lamp",
+      "uplight": "light.uplighter",
+      "table": "light.table_lamp",
+      "wall": "light.sconce"
+    },
+    "groups": {
+      "sofa": [
+        [
+          "corner",
+          "furniture.sectional"
+        ],
+        [
+          "",
+          "furniture.sofa"
+        ]
+      ],
+      "seating": [
+        [
+          "armchair",
+          "furniture.armchair"
+        ],
+        [
+          "",
+          "furniture.chair"
+        ]
+      ],
+      "table": [
+        [
+          "coffee",
+          "furniture.coffee_table"
+        ],
+        [
+          "side",
+          "furniture.coffee_table"
+        ],
+        [
+          "desk",
+          "furniture.desk"
+        ],
+        [
+          "",
+          "furniture.dining_table"
+        ]
+      ],
+      "storage": [
+        [
+          "wardrobe",
+          "furniture.wardrobe"
+        ],
+        [
+          "shel",
+          "furniture.bookcase"
+        ],
+        [
+          "bookcase",
+          "furniture.bookcase"
+        ],
+        [
+          "tv",
+          "furniture.tv_stand"
+        ],
+        [
+          "",
+          "furniture.cabinet"
+        ]
+      ],
+      "bed": [
+        [
+          "bedside",
+          "furniture.nightstand"
+        ],
+        [
+          "nightstand",
+          "furniture.nightstand"
+        ],
+        [
+          "",
+          "furniture.bed"
+        ]
+      ],
+      "kitchen": [
+        [
+          "sink",
+          "fixture.kitchen_sink"
+        ],
+        [
+          "island",
+          "furniture.island"
+        ],
+        [
+          "wall",
+          "furniture.wall_cabinet"
+        ],
+        [
+          "",
+          "furniture.counter"
+        ]
+      ],
+      "appliance": [
+        [
+          "fridge",
+          "appliance.fridge"
+        ],
+        [
+          "dishwasher",
+          "appliance.dishwasher"
+        ],
+        [
+          "washing",
+          "appliance.washer"
+        ],
+        [
+          "dryer",
+          "appliance.dryer"
+        ],
+        [
+          "microwave",
+          "appliance.microwave"
+        ],
+        [
+          "coffee",
+          "appliance.coffee"
+        ],
+        [
+          "hood",
+          "appliance.hood"
+        ],
+        [
+          "cooker",
+          "appliance.range"
+        ],
+        [
+          "oven",
+          "appliance.range"
+        ],
+        [
+          "hob",
+          "appliance.range"
+        ],
+        [
+          "",
+          "appliance.generic"
+        ]
+      ],
+      "bath": [
+        [
+          "toilet",
+          "fixture.toilet"
+        ],
+        [
+          "vanity",
+          "fixture.vanity"
+        ],
+        [
+          "basin",
+          "fixture.sink"
+        ],
+        [
+          "sink",
+          "fixture.sink"
+        ],
+        [
+          "shower",
+          "fixture.shower"
+        ],
+        [
+          "mirror",
+          "fixture.mirror"
+        ],
+        [
+          "bath",
+          "fixture.bathtub"
+        ],
+        [
+          "",
+          "furniture.generic"
+        ]
+      ],
+      "media": [
+        [
+          "tv",
+          "media.tv"
+        ],
+        [
+          "speaker",
+          "media.speaker"
+        ],
+        [
+          "",
+          "furniture.generic"
+        ]
+      ],
+      "office": [
+        [
+          "desk",
+          "furniture.desk"
+        ],
+        [
+          "chair",
+          "furniture.chair"
+        ],
+        [
+          "",
+          "furniture.generic"
+        ]
+      ],
+      "plant": [
+        [
+          "",
+          "furniture.plant"
+        ]
+      ],
+      "frame": [
+        [
+          "",
+          "furniture.painting"
+        ]
+      ],
+      "heating": [
+        [
+          "radiator",
+          "climate.radiator"
+        ],
+        [
+          "",
+          "furniture.generic"
+        ]
+      ],
+      "deco": [
+        [
+          "rug",
+          "furniture.rug"
+        ],
+        [
+          "mirror",
+          "fixture.mirror"
+        ],
+        [
+          "",
+          "furniture.generic"
+        ]
+      ]
+    },
+    "fallback": "furniture.generic"
+  }
 }

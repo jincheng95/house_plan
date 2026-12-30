@@ -16,6 +16,7 @@ export default class SettingsView {
     this.starterEl = h("div");
     this.transferEl = h("div");
     this.historyEl = h("div");
+    this.packsEl = h("div");
     this.resultEl = h("div", { class: "import-result" });
     this.pasted = "";
     this.checked = null;
@@ -27,6 +28,7 @@ export default class SettingsView {
       h("section", { class: "card" }, h("h2", null, "Start from Home Assistant"), this.starterEl),
       h("section", { class: "card" }, h("h2", null, "Import and export"), this.transferEl),
       h("section", { class: "card" }, h("h2", null, "Restore points"), this.historyEl),
+      h("section", { class: "card" }, h("h2", null, "Furniture packs"), this.packsEl),
     );
   }
 
@@ -34,6 +36,24 @@ export default class SettingsView {
     this.renderTransfer();
     this.render();
     this.renderHistory();
+    this.renderPacks();
+  }
+
+  // The furniture packs the house has, with who made each and its licence.
+
+  renderPacks() {
+    const packs = this.ctx.catalogue().packs || [];
+    replace(
+      this.packsEl,
+      h("p", { class: "muted" }, "A pack adds furniture as variants of the kinds it suits. Put a pack in the folder house_plan/packs of the Home Assistant configuration and restart. Packs in the home3d-pack format load as they are."),
+      packs.length
+        ? h(
+            "ul",
+            { class: "points" },
+            packs.map((pack) => h("li", { class: "point" }, h("span", null, h("strong", null, pack.name), h("span", { class: "muted" }, ` · ${pack.items} items · ${pack.publisher || pack.id} · licence ${pack.licence}`)))),
+          )
+        : h("p", { class: "muted" }, "No packs yet."),
+    );
   }
 
   // The plans that earlier saves replaced. Restoring one saves it as the plan.

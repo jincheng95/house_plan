@@ -99,6 +99,15 @@ ${CATEGORY_STYLES}
 .hp-b { fill: var(--hp-t2); }
 .hp-b1 { fill: var(--hp-t1); }
 .hp-b3 { fill: var(--hp-t3); }
+.hp-pk-white, .hp-pk-front, .hp-pk-cushion { fill: var(--hp-t1); }
+.hp-pk-fabric { fill: color-mix(in srgb, var(--hp-cool) 18%, var(--hp-t2)); }
+.hp-pk-wood { fill: color-mix(in srgb, var(--hp-warm) 30%, var(--hp-t2)); }
+.hp-pk-pot { fill: color-mix(in srgb, var(--hp-warm) 46%, var(--hp-t3)); }
+.hp-pk-metal { fill: var(--hp-t3); }
+.hp-pk-dark { fill: color-mix(in srgb, var(--hp-ink) 62%, var(--hp-card)); }
+.hp-pk-glass { fill: color-mix(in srgb, var(--hp-cool) 16%, var(--hp-card)); }
+.hp-pk-plant { fill: color-mix(in srgb, var(--success-color) 52%, var(--hp-card)); }
+.hp-pk-accent, .hp-pk-paint { fill: color-mix(in srgb, var(--hp-accent) 52%, var(--hp-card)); }
 .hp-w { fill: var(--hp-card); }
 .hp-glass { fill: color-mix(in srgb, var(--hp-cool) 16%, var(--hp-card)); }
 .hp-rug { fill: var(--hp-t1); fill-opacity: 0.45; stroke-width: 0.8px; }

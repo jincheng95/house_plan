@@ -613,7 +613,8 @@ export class Inspector {
     if (!variants.length) return null;
     const label = (entry) => entry.names[entry.names.length - 1];
     const current = modelFor(kind.id, item.model, catalogue);
-    const options = [{ value: "", text: "Generic" }, ...variants.map((entry) => ({ value: entry.names[0], text: label(entry) }))];
+    const byLabel = [...variants].sort((a, b) => (a.pack || "").localeCompare(b.pack || "") || label(a).localeCompare(label(b)));
+    const options = [{ value: "", text: "Generic" }, ...byLabel.map((entry) => ({ value: entry.names[0], text: label(entry) }))];
     const set = (value) => this.edit((f, plan) => model.setItemVariant(plan, f, item.id, kind, variants.find((entry) => entry.names[0] === value) || null));
     return field("Variant", select(options, current ? current.names[0] : "", set, { "data-key": "item.variant" }), "A variant has its own size and drawing.");
   }
